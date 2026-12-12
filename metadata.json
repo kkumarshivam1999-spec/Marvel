@@ -1,0 +1,6 @@
+{
+  "name": "Marvel Codex",
+  "description": "Explore Marvel characters with their iconic costumes, detailed biographies, interactive ability stats, artwork, and a random hero generator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

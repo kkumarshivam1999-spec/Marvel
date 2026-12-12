@@ -1,0 +1,784 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HistoryEdu
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.MarvelCharacter
+import com.example.data.model.MarvelCostume
+import com.example.ui.components.AbilityStatsSection
+import com.example.ui.components.AlignmentPill
+import com.example.ui.components.MarvelCharacterPortrait
+import com.example.ui.theme.CollectorGold
+import com.example.ui.theme.MarvelCrimson
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CharacterDetailScreen(
+    character: MarvelCharacter,
+    activeCostume: MarvelCostume,
+    isFavorite: Boolean,
+    isHydratingDossier: Boolean = false,
+    onBack: () -> Unit,
+    onSelectCostume: (String) -> Unit,
+    onRandomCostume: () -> Unit,
+    onRandomCharacter: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val effectiveStats = character.baseStats.withModifiers(activeCostume.statModifiers)
+    val animatedSuitAccent by animateColorAsState(
+        targetValue = Color(activeCostume.primaryColorHex),
+        animationSpec = tween(320),
+        label = "suit_accent"
+    )
+    val scrollState = rememberScrollState()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .navigationBarsPadding()
+                .padding(bottom = 32.dp)
+        ) {
+            // Cinematic Full-Bleed Portrait & Costume Header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(430.dp)
+            ) {
+                Crossfade(
+                    targetState = activeCostume,
+                    animationSpec = tween(300),
+                    label = "costume_portrait_crossfade"
+                ) { suit ->
+                    MarvelCharacterPortrait(
+                        name = character.name,
+                        imageUrl = suit.imageUrl.ifBlank { character.imageUrl },
+                        costume = suit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Atmospheric Scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xAA0A0C12),
+                                0.25f to Color.Transparent,
+                                0.58f to Color(0x660A0C12),
+                                1.0f to MaterialTheme.colorScheme.background
+                            )
+                        )
+                )
+
+                // Top Action Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DetailCircleIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        onClick = onBack,
+                        testTag = "detail_back_button"
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Random Hero Quick Jump Pill
+                        Surface(
+                            onClick = onRandomCharacter,
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xCC131722),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .border(1.dp, CollectorGold.copy(alpha = 0.7f), RoundedCornerShape(50))
+                                .testTag("detail_random_hero_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Casino,
+                                    contentDescription = null,
+                                    tint = CollectorGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "RANDOM HERO",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        DetailCircleIconButton(
+                            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = stringResource(R.string.action_favorite),
+                            tint = if (isFavorite) MarvelCrimson else Color.White,
+                            onClick = onToggleFavorite,
+                            testTag = "detail_favorite_button"
+                        )
+                    }
+                }
+
+                // Bottom Identity Overlay
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AlignmentPill(alignment = character.alignment)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(animatedSuitAccent.copy(alpha = 0.25f))
+                                .border(1.dp, animatedSuitAccent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = activeCostume.classification.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = character.name.uppercase(),
+                        style = MaterialTheme.typography.displayLarge,
+                        color = Color.White
+                    )
+
+                    Text(
+                        text = "${character.realName} • ${character.title}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.82f)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (isHydratingDossier) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, CollectorGold.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = CollectorGold
+                    )
+                    Text(
+                        text = "Loading full Marvel Database biography, Power Grid & costume gallery…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CollectorGold
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            // COSTUME ARMORY SECTION
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader(
+                    icon = Icons.Filled.Checkroom,
+                    title = "${stringResource(R.string.section_costume_armory)} (${character.costumes.size})"
+                )
+
+                if (character.costumes.size > 1) {
+                    Surface(
+                        onClick = onRandomCostume,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .border(1.dp, CollectorGold.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .testTag("random_suit_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shuffle,
+                                contentDescription = null,
+                                tint = CollectorGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.action_random_suit).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CollectorGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Horizontal Costume Carousel
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("costume_carousel")
+            ) {
+                items(character.costumes, key = { it.id }) { costume ->
+                    CostumeSelectorCard(
+                        characterName = character.name,
+                        costume = costume,
+                        isSelected = costume.id == activeCostume.id,
+                        onClick = { onSelectCostume(costume.id) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Active Costume Spec Sheet Card
+            ActiveCostumeLoreCard(
+                costume = activeCostume,
+                accentColor = animatedSuitAccent,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // ABILITY POWER GRID SECTION
+            SectionHeader(
+                icon = Icons.Filled.AutoAwesome,
+                title = stringResource(R.string.section_ability_stats),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            AbilityStatsSection(
+                effectiveStats = effectiveStats,
+                modifiers = activeCostume.statModifiers,
+                accentColor = animatedSuitAccent,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // CLASSIFIED BIOGRAPHY SECTION
+            SectionHeader(
+                icon = Icons.Filled.HistoryEdu,
+                title = stringResource(R.string.section_biography),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Quote Callout
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(MarvelCrimson)
+                        )
+                        Text(
+                            text = "\"${character.quote}\"",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Text(
+                        text = character.biographySummary,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "ORIGIN FILE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CollectorGold
+                        )
+                        Text(
+                            text = character.originStory,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // SIGNATURE POWERS
+            SectionHeader(
+                icon = Icons.Filled.AutoAwesome,
+                title = stringResource(R.string.section_powers),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                character.signaturePowers.forEach { power ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, animatedSuitAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = power,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // SUBJECT PROFILE DOSSIER
+            SectionHeader(
+                icon = Icons.Filled.Person,
+                title = stringResource(R.string.section_dossier_profile),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DossierFactRow("Real Name", character.realName)
+                    DossierFactRow("First Appearance", character.firstAppearance)
+                    DossierFactRow("Place of Birth", character.placeOfBirth)
+                    DossierFactRow("Species / Race", character.race)
+                    DossierFactRow("Height / Weight", "${character.height} • ${character.weight}")
+                    DossierFactRow("Alter Egos", character.alterEgos)
+                    if (character.aliases.isNotEmpty()) {
+                        DossierFactRow("Known Aliases", character.aliases.joinToString(", "))
+                    }
+                    DossierFactRow("Occupation", character.occupation)
+                    DossierFactRow("Base of Operations", character.baseOfOperations)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // AFFILIATIONS & CONNECTIONS
+            SectionHeader(
+                icon = Icons.Filled.Groups,
+                title = stringResource(R.string.section_affiliations),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DossierFactRow("Team Affiliations", character.groupAffiliation)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    DossierFactRow("Key Relatives & Ties", character.relatives)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    testTag: String,
+    tint: Color = Color.White
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color(0xCC131722))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MarvelCrimson,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+    }
+}
+
+@Composable
+private fun CostumeSelectorCard(
+    characterName: String,
+    costume: MarvelCostume,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val primaryColor = Color(costume.primaryColorHex)
+    val secondaryColor = Color(costume.secondaryColorHex)
+    val accentColor = Color(costume.accentColorHex)
+
+    Surface(
+        modifier = Modifier
+            .width(154.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .border(
+                width = if (isSelected) 2.dp else 1.dp,
+                color = if (isSelected) CollectorGold else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clickable(onClick = onClick)
+            .testTag("costume_card_${costume.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(102.dp)
+            ) {
+                MarvelCharacterPortrait(
+                    name = characterName,
+                    imageUrl = costume.imageUrl,
+                    costume = costume,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Suit Color Swatches Pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xCC0A0C12))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    SuitSwatchDot(primaryColor)
+                    SuitSwatchDot(secondaryColor)
+                    SuitSwatchDot(accentColor)
+                }
+
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CollectorGold)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "EQUIPPED",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF1A1200)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = costume.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isSelected) CollectorGold else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = costume.era,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuitSwatchDot(color: Color) {
+    Box(
+        modifier = Modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(0.7.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActiveCostumeLoreCard(
+    costume: MarvelCostume,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "EQUIPPED COSTUME",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CollectorGold
+                    )
+                    Text(
+                        text = costume.name,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${costume.era} • ${costume.classification}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SuitSwatchDot(Color(costume.primaryColorHex))
+                    SuitSwatchDot(Color(costume.secondaryColorHex))
+                    SuitSwatchDot(Color(costume.accentColorHex))
+                }
+            }
+
+            Text(
+                text = costume.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                costume.specialFeatures.forEach { feature ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accentColor.copy(alpha = 0.16f))
+                            .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = feature,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DossierFactRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = CollectorGold
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

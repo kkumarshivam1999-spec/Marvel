@@ -1,0 +1,501 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.ArchiveBrowseMode
+import com.example.data.model.MarvelCharacter
+import com.example.data.model.MarvelCostume
+import com.example.data.model.MarvelTeam
+import com.example.data.model.SortOption
+import com.example.data.model.WikiUniverseScope
+import com.example.data.repository.FavoritesStore
+import com.example.data.repository.MarvelRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class RandomSpotlightState(
+    val character: MarvelCharacter,
+    val costume: MarvelCostume,
+    val isRolling: Boolean = false,
+    val fromFull20kPool: Boolean = true
+)
+
+data class MarvelCodexUiState(
+    val browseMode: ArchiveBrowseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
+    val wikiScope: WikiUniverseScope = WikiUniverseScope.ALL_MULTIVERSE,
+    val selectedLetter: String = "A",
+    val earth616TotalCount: Int = 30_000,
+    val allMultiverseTotalCount: Int = 100_000,
+    val allCharacters: List<MarvelCharacter> = emptyList(),
+    val filteredCharacters: List<MarvelCharacter> = emptyList(),
+    val wikiDirectoryCharacters: List<MarvelCharacter> = emptyList(),
+    val wikiContinueToken: String? = null,
+    val isLoadingWikiDirectory: Boolean = false,
+    val wikiSearchResults: List<MarvelCharacter> = emptyList(),
+    val isSearchingWiki: Boolean = false,
+    val searchQuery: String = "",
+    val selectedTeam: MarvelTeam = MarvelTeam.ALL,
+    val sortOption: SortOption = SortOption.FEATURED,
+    val favoriteIds: Set<String> = emptySet(),
+    val selectedCharacter: MarvelCharacter? = null,
+    val selectedCostumeId: String? = null,
+    val isHydratingDossier: Boolean = false,
+    val isSyncingArchive: Boolean = true,
+    val totalCostumeCount: Int = 0,
+    val randomSpotlight: RandomSpotlightState? = null
+) {
+    val activeCostume: MarvelCostume?
+        get() {
+            val hero = selectedCharacter ?: return null
+            return hero.costumes.firstOrNull { it.id == selectedCostumeId } ?: hero.defaultCostume
+        }
+
+    val displayedCharacters: List<MarvelCharacter>
+        get() {
+            val trimmed = searchQuery.trim()
+            if (trimmed.length >= 2) {
+                val localMatches = filteredCharacters
+                val localNames = localMatches.map { it.name.lowercase() }.toSet()
+                val uniqueWiki = wikiSearchResults.filter { it.name.lowercase() !in localNames }
+                return localMatches + uniqueWiki
+            }
+            return when (browseMode) {
+                ArchiveBrowseMode.CURATED_ROSTER -> filteredCharacters
+                ArchiveBrowseMode.FULL_MULTIVERSE -> {
+                    if (wikiDirectoryCharacters.isNotEmpty()) wikiDirectoryCharacters else filteredCharacters
+                }
+            }
+        }
+}
+
+class MarvelCodexViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = MarvelRepository()
+    private val favoritesStore = FavoritesStore(application.applicationContext)
+
+    private val _uiState = MutableStateFlow(MarvelCodexUiState())
+    val uiState: StateFlow<MarvelCodexUiState> = _uiState.asStateFlow()
+
+    private var rollJob: Job? = null
+    private var wikiSearchJob: Job? = null
+    private var wikiDirectoryJob: Job? = null
+    private var hydrateJob: Job? = null
+
+    init {
+        val initial = repository.getInitialCuratedCharacters()
+        _uiState.update { state ->
+            state.copy(
+                allCharacters = initial,
+                filteredCharacters = applyFilters(
+                    characters = initial,
+                    query = state.searchQuery,
+                    team = state.selectedTeam,
+                    sort = state.sortOption,
+                    favorites = state.favoriteIds
+                ),
+                totalCostumeCount = initial.sumOf { it.costumes.size },
+                isSyncingArchive = true
+            )
+        }
+
+        observeFavorites()
+        syncFullMarvelArchive()
+        fetchLiveDatabaseCounts()
+        loadWikiDirectory(reset = true)
+    }
+
+    private fun observeFavorites() {
+        viewModelScope.launch {
+            favoritesStore.favoriteIds.collect { favs ->
+                _uiState.update { state ->
+                    state.copy(
+                        favoriteIds = favs,
+                        filteredCharacters = applyFilters(
+                            characters = state.allCharacters,
+                            query = state.searchQuery,
+                            team = state.selectedTeam,
+                            sort = state.sortOption,
+                            favorites = favs
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun syncFullMarvelArchive() {
+        viewModelScope.launch {
+            val result = repository.fetchCompleteMarvelArchive()
+            result.onSuccess { completeList ->
+                _uiState.update { state ->
+                    state.copy(
+                        allCharacters = completeList,
+                        filteredCharacters = applyFilters(
+                            characters = completeList,
+                            query = state.searchQuery,
+                            team = state.selectedTeam,
+                            sort = state.sortOption,
+                            favorites = state.favoriteIds
+                        ),
+                        totalCostumeCount = completeList.sumOf { it.costumes.size },
+                        isSyncingArchive = false
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isSyncingArchive = false) }
+            }
+        }
+    }
+
+    private fun fetchLiveDatabaseCounts() {
+        viewModelScope.launch {
+            repository.fetchLiveDatabaseCounts().onSuccess { counts ->
+                _uiState.update {
+                    it.copy(
+                        earth616TotalCount = counts.earth616Count,
+                        allMultiverseTotalCount = counts.allMultiverseCount
+                    )
+                }
+            }
+        }
+    }
+
+    fun onSelectBrowseMode(mode: ArchiveBrowseMode) {
+        _uiState.update { it.copy(browseMode = mode) }
+        if (mode == ArchiveBrowseMode.FULL_MULTIVERSE && _uiState.value.wikiDirectoryCharacters.isEmpty()) {
+            loadWikiDirectory(reset = true)
+        }
+    }
+
+    fun onSelectWikiScope(scope: WikiUniverseScope) {
+        if (_uiState.value.wikiScope == scope) return
+        _uiState.update {
+            it.copy(
+                wikiScope = scope,
+                wikiDirectoryCharacters = emptyList(),
+                wikiContinueToken = null
+            )
+        }
+        loadWikiDirectory(reset = true)
+    }
+
+    fun onSelectLetter(letter: String) {
+        if (_uiState.value.selectedLetter == letter && _uiState.value.wikiDirectoryCharacters.isNotEmpty()) return
+        _uiState.update {
+            it.copy(
+                browseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
+                selectedLetter = letter,
+                wikiDirectoryCharacters = emptyList(),
+                wikiContinueToken = null
+            )
+        }
+        loadWikiDirectory(reset = true)
+    }
+
+    fun loadMoreWikiDirectory() {
+        val state = _uiState.value
+        if (state.isLoadingWikiDirectory || state.wikiContinueToken == null) return
+        loadWikiDirectory(reset = false)
+    }
+
+    private fun loadWikiDirectory(reset: Boolean) {
+        wikiDirectoryJob?.cancel()
+        wikiDirectoryJob = viewModelScope.launch {
+            val state = _uiState.value
+            _uiState.update { it.copy(isLoadingWikiDirectory = true) }
+
+            val result = repository.fetchWikiDirectoryPage(
+                categoryTitle = state.wikiScope.categoryTitle,
+                letterPrefix = if (reset) state.selectedLetter else null,
+                continueToken = if (reset) null else state.wikiContinueToken
+            )
+
+            result.onSuccess { batch ->
+                _uiState.update { current ->
+                    val merged = if (reset) {
+                        batch.characters
+                    } else {
+                        (current.wikiDirectoryCharacters + batch.characters).distinctBy { it.id }
+                    }
+                    current.copy(
+                        wikiDirectoryCharacters = merged,
+                        wikiContinueToken = batch.nextContinueToken,
+                        isLoadingWikiDirectory = false
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingWikiDirectory = false) }
+            }
+        }
+    }
+
+    fun onSearchQueryChange(query: String) {
+        _uiState.update { state ->
+            state.copy(
+                searchQuery = query,
+                filteredCharacters = applyFilters(
+                    characters = state.allCharacters,
+                    query = query,
+                    team = state.selectedTeam,
+                    sort = state.sortOption,
+                    favorites = state.favoriteIds
+                ),
+                wikiSearchResults = if (query.trim().length < 2) emptyList() else state.wikiSearchResults
+            )
+        }
+
+        wikiSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length >= 2) {
+            wikiSearchJob = viewModelScope.launch {
+                _uiState.update { it.copy(isSearchingWiki = true) }
+                delay(320L)
+                val result = repository.searchFullMarvelDatabase(trimmed)
+                result.onSuccess { matches ->
+                    _uiState.update { it.copy(wikiSearchResults = matches, isSearchingWiki = false) }
+                }.onFailure {
+                    _uiState.update { it.copy(isSearchingWiki = false) }
+                }
+            }
+        } else {
+            _uiState.update { it.copy(isSearchingWiki = false) }
+        }
+    }
+
+    fun onSelectTeam(team: MarvelTeam) {
+        _uiState.update { state ->
+            state.copy(
+                browseMode = ArchiveBrowseMode.CURATED_ROSTER,
+                selectedTeam = team,
+                filteredCharacters = applyFilters(
+                    characters = state.allCharacters,
+                    query = state.searchQuery,
+                    team = team,
+                    sort = state.sortOption,
+                    favorites = state.favoriteIds
+                )
+            )
+        }
+    }
+
+    fun onSelectSort(sort: SortOption) {
+        _uiState.update { state ->
+            state.copy(
+                sortOption = sort,
+                filteredCharacters = applyFilters(
+                    characters = state.allCharacters,
+                    query = state.searchQuery,
+                    team = state.selectedTeam,
+                    sort = sort,
+                    favorites = state.favoriteIds
+                )
+            )
+        }
+    }
+
+    fun onToggleFavorite(characterId: String) {
+        viewModelScope.launch {
+            favoritesStore.toggleFavorite(characterId)
+        }
+    }
+
+    fun openCharacter(character: MarvelCharacter, costumeId: String? = null) {
+        _uiState.update {
+            it.copy(
+                selectedCharacter = character,
+                selectedCostumeId = costumeId ?: character.defaultCostume.id,
+                randomSpotlight = null,
+                isHydratingDossier = !character.isWikiDetailLoaded
+            )
+        }
+
+        if (!character.isWikiDetailLoaded && character.wikiPageTitle != null) {
+            hydrateWikiCharacter(character)
+        }
+    }
+
+    private fun hydrateWikiCharacter(character: MarvelCharacter) {
+        hydrateJob?.cancel()
+        hydrateJob = viewModelScope.launch {
+            _uiState.update { it.copy(isHydratingDossier = true) }
+            repository.fetchFullWikiCharacterDossier(character).onSuccess { enriched ->
+                _uiState.update { state ->
+                    val updatedSelected = if (state.selectedCharacter?.id == enriched.id) enriched else state.selectedCharacter
+                    val updatedCostumeId = if (state.selectedCharacter?.id == enriched.id) {
+                        enriched.costumes.firstOrNull { it.id == state.selectedCostumeId }?.id
+                            ?: enriched.defaultCostume.id
+                    } else {
+                        state.selectedCostumeId
+                    }
+                    state.copy(
+                        selectedCharacter = updatedSelected,
+                        selectedCostumeId = updatedCostumeId,
+                        isHydratingDossier = false,
+                        wikiDirectoryCharacters = state.wikiDirectoryCharacters.map {
+                            if (it.id == enriched.id) enriched else it
+                        },
+                        wikiSearchResults = state.wikiSearchResults.map {
+                            if (it.id == enriched.id) enriched else it
+                        }
+                    )
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isHydratingDossier = false) }
+            }
+        }
+    }
+
+    fun closeCharacter() {
+        hydrateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedCharacter = null,
+                selectedCostumeId = null,
+                isHydratingDossier = false
+            )
+        }
+    }
+
+    fun selectCostume(costumeId: String) {
+        _uiState.update { it.copy(selectedCostumeId = costumeId) }
+    }
+
+    fun selectRandomCostumeForCurrentCharacter() {
+        val hero = _uiState.value.selectedCharacter ?: return
+        if (hero.costumes.size <= 1) return
+        val currentId = _uiState.value.selectedCostumeId
+        val candidates = hero.costumes.filter { it.id != currentId }
+        val nextCostume = candidates.randomOrNull() ?: hero.defaultCostume
+        _uiState.update { it.copy(selectedCostumeId = nextCostume.id) }
+    }
+
+    fun triggerRandomHeroSpotlight(fromFull20k: Boolean = true) {
+        val localPool = _uiState.value.allCharacters
+        if (localPool.isEmpty()) return
+
+        rollJob?.cancel()
+        rollJob = viewModelScope.launch {
+            val scopeCategory = _uiState.value.wikiScope.categoryTitle
+            val wikiRandomDeferred = if (fromFull20k) {
+                async { repository.fetchRandomFrom20kDatabase(scopeCategory) }
+            } else {
+                null
+            }
+
+            val previewPool = (_uiState.value.wikiDirectoryCharacters + localPool).ifEmpty { localPool }
+            // Rapid slot-reel animation while the live 20,000+ Marvel Database call resolves in parallel!
+            repeat(7) { step ->
+                val previewHero = previewPool.random()
+                val previewSuit = previewHero.costumes.random()
+                _uiState.update {
+                    it.copy(
+                        randomSpotlight = RandomSpotlightState(
+                            character = previewHero,
+                            costume = previewSuit,
+                            isRolling = true,
+                            fromFull20kPool = fromFull20k
+                        )
+                    )
+                }
+                delay(65L + step * 20L)
+            }
+
+            val finalHero = if (wikiRandomDeferred != null) {
+                wikiRandomDeferred.await().getOrNull() ?: localPool.random()
+            } else {
+                val currentId = _uiState.value.randomSpotlight?.character?.id
+                localPool.filter { it.id != currentId }.ifEmpty { localPool }.random()
+            }
+
+            val finalSuit = finalHero.costumes.random()
+            _uiState.update {
+                it.copy(
+                    randomSpotlight = RandomSpotlightState(
+                        character = finalHero,
+                        costume = finalSuit,
+                        isRolling = false,
+                        fromFull20kPool = fromFull20k
+                    )
+                )
+            }
+        }
+    }
+
+    fun jumpToRandomCharacterDirectly() {
+        val localPool = _uiState.value.allCharacters
+        if (localPool.isEmpty()) return
+        val scopeCategory = _uiState.value.wikiScope.categoryTitle
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isHydratingDossier = true) }
+            val picked = repository.fetchRandomFrom20kDatabase(scopeCategory).getOrNull()
+                ?: localPool.filter { it.id != _uiState.value.selectedCharacter?.id }.ifEmpty { localPool }.random()
+
+            _uiState.update {
+                it.copy(
+                    selectedCharacter = picked,
+                    selectedCostumeId = picked.costumes.random().id,
+                    isHydratingDossier = false,
+                    randomSpotlight = null
+                )
+            }
+        }
+    }
+
+    fun dismissRandomSpotlight() {
+        rollJob?.cancel()
+        _uiState.update { it.copy(randomSpotlight = null) }
+    }
+
+    fun openRandomSpotlightDossier() {
+        val spotlight = _uiState.value.randomSpotlight ?: return
+        rollJob?.cancel()
+        openCharacter(spotlight.character, spotlight.costume.id)
+    }
+
+    private fun applyFilters(
+        characters: List<MarvelCharacter>,
+        query: String,
+        team: MarvelTeam,
+        sort: SortOption,
+        favorites: Set<String>
+    ): List<MarvelCharacter> {
+        val trimmed = query.trim().lowercase()
+        val filtered = characters.filter { hero ->
+            val teamMatches = when (team) {
+                MarvelTeam.ALL -> true
+                MarvelTeam.FAVORITES -> hero.id in favorites
+                else -> team in hero.teams
+            }
+            if (!teamMatches) return@filter false
+
+            if (trimmed.isEmpty()) return@filter true
+
+            hero.name.lowercase().contains(trimmed) ||
+                hero.realName.lowercase().contains(trimmed) ||
+                hero.groupAffiliation.lowercase().contains(trimmed) ||
+                hero.aliases.any { it.lowercase().contains(trimmed) } ||
+                hero.costumes.any { it.name.lowercase().contains(trimmed) || it.classification.lowercase().contains(trimmed) }
+        }
+
+        return when (sort) {
+            SortOption.FEATURED -> filtered.sortedWith(
+                compareByDescending<MarvelCharacter> { it.isFeatured }
+                    .thenByDescending { it.costumes.size }
+                    .thenByDescending { it.baseStats.overallRating }
+            )
+            SortOption.POWER_HIGH -> filtered.sortedByDescending { it.baseStats.overallRating }
+            SortOption.NAME_AZ -> filtered.sortedBy { it.name.lowercase() }
+            SortOption.MOST_COSTUMES -> filtered.sortedWith(
+                compareByDescending<MarvelCharacter> { it.costumes.size }
+                    .thenByDescending { it.baseStats.overallRating }
+            )
+        }
+    }
+}

@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">Marvel Codex</string>
+    <string name="vault_subtitle">MULTIVERSE CHARACTER &amp; COSTUME ARCHIVE</string>
+    <string name="search_placeholder">Search heroes, villains, suits, teams…</string>
+    <string name="action_random_hero">Random Hero</string>
+    <string name="action_roll_again">Roll Again</string>
+    <string name="action_open_dossier">Open Full Dossier</string>
+    <string name="action_random_suit">Random Suit</string>
+    <string name="action_back">Navigate back</string>
+    <string name="action_favorite">Toggle favorite</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="section_costume_armory">COSTUME ARMORY</string>
+    <string name="section_ability_stats">ABILITY POWER GRID</string>
+    <string name="section_biography">CLASSIFIED BIOGRAPHY</string>
+    <string name="section_dossier_profile">SUBJECT PROFILE</string>
+    <string name="section_powers">SIGNATURE POWERS</string>
+    <string name="section_affiliations">AFFILIATIONS &amp; CONNECTIONS</string>
+    <string name="empty_search_title">No Marvel Characters Found</string>
+    <string name="empty_search_subtitle">Try another name, alias, team, or tap Random Hero to discover someone new.</string>
+    <string name="syncing_multiverse">Syncing full Marvel archive…</string>
+</resources>
