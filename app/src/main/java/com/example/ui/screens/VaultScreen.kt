@@ -107,13 +107,15 @@ fun VaultScreen(
     onSelectSort: (SortOption) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onCharacterClick: (MarvelCharacter) -> Unit,
-    onRandomHeroClick: () -> Unit
+    onRandomHeroClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val displayed = uiState.displayedCharacters
     val isSearching = uiState.searchQuery.trim().length >= 2
 
     Scaffold(
+        modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
@@ -122,9 +124,7 @@ fun VaultScreen(
                 containerColor = MarvelCrimson,
                 contentColor = Color.White,
                 shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .testTag("random_hero_fab"),
+                modifier = Modifier.testTag("random_hero_fab"),
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.Casino,

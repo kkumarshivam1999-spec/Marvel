@@ -34,12 +34,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HistoryEdu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -50,12 +56,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -63,13 +74,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.catalog.CharacterLoreExtras
 import com.example.data.model.MarvelCharacter
 import com.example.data.model.MarvelCostume
 import com.example.ui.components.AbilityStatsSection
 import com.example.ui.components.AlignmentPill
+import com.example.ui.components.FullScreenPortraitGallery
 import com.example.ui.components.MarvelCharacterPortrait
 import com.example.ui.theme.CollectorGold
+import com.example.ui.theme.HeroBadgeGreen
 import com.example.ui.theme.MarvelCrimson
+import com.example.util.CollectorCardSharer
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -78,6 +94,8 @@ fun CharacterDetailScreen(
     activeCostume: MarvelCostume,
     isFavorite: Boolean,
     isHydratingDossier: Boolean = false,
+    readComicIds: Set<String> = emptySet(),
+    onToggleReadComic: (String) -> Unit = {},
     onBack: () -> Unit,
     onSelectCostume: (String) -> Unit,
     onRandomCostume: () -> Unit,
@@ -86,13 +104,25 @@ fun CharacterDetailScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showHdGallery by remember { mutableStateOf(false) }
+
     val effectiveStats = character.baseStats.withModifiers(activeCostume.statModifiers)
     val animatedSuitAccent by animateColorAsState(
         targetValue = Color(activeCostume.primaryColorHex),
         animationSpec = tween(320),
         label = "suit_accent"
     )
+    val multiverseVariants = remember(character.id) { CharacterLoreExtras.getMultiverseVariants(character) }
+    val mustReadComics = remember(character.id) { CharacterLoreExtras.getMustReadComics(character) }
     val scrollState = rememberScrollState()
+
+    val triggerShareCard: () -> Unit = {
+        scope.launch {
+            CollectorCardSharer.shareCollectorCard(context, character, activeCostume)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -108,11 +138,12 @@ fun CharacterDetailScreen(
                 .navigationBarsPadding()
                 .padding(bottom = 32.dp)
         ) {
-            // Cinematic Full-Bleed Portrait & Costume Header
+            // Cinematic Full-Bleed Portrait & Costume Header (Tap to open HD Zoom Gallery!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(430.dp)
+                    .clickable { showHdGallery = true }
             ) {
                 Crossfade(
                     targetState = activeCostume,
@@ -158,35 +189,27 @@ fun CharacterDetailScreen(
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Random Hero Quick Jump Pill
-                        Surface(
+                        DetailCircleIconButton(
+                            icon = Icons.Filled.Casino,
+                            contentDescription = "Random hero",
+                            tint = CollectorGold,
                             onClick = onRandomCharacter,
-                            shape = RoundedCornerShape(50),
-                            color = Color(0xCC131722),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .border(1.dp, CollectorGold.copy(alpha = 0.7f), RoundedCornerShape(50))
-                                .testTag("detail_random_hero_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Casino,
-                                    contentDescription = null,
-                                    tint = CollectorGold,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "RANDOM HERO",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                            }
-                        }
-
+                            testTag = "detail_random_hero_button"
+                        )
+                        DetailCircleIconButton(
+                            icon = Icons.Filled.ZoomIn,
+                            contentDescription = "Open HD zoomable gallery",
+                            tint = Color.White,
+                            onClick = { showHdGallery = true },
+                            testTag = "detail_hd_zoom_button"
+                        )
+                        DetailCircleIconButton(
+                            icon = Icons.Filled.Share,
+                            contentDescription = "Share collector card",
+                            tint = Color.White,
+                            onClick = triggerShareCard,
+                            testTag = "detail_share_button"
+                        )
                         DetailCircleIconButton(
                             icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = stringResource(R.string.action_favorite),
@@ -380,7 +403,6 @@ fun CharacterDetailScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Quote Callout
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -425,6 +447,164 @@ fun CharacterDetailScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // FEATURE #5A: MULTIVERSE VARIANTS COMPARISON
+            SectionHeader(
+                icon = Icons.Filled.Public,
+                title = "MULTIVERSE VARIANTS (${multiverseVariants.size})",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.testTag("multiverse_variants_row")
+            ) {
+                items(multiverseVariants, key = { "${it.universeCode}_${it.variantName}" }) { variant ->
+                    val vColor = Color(variant.accentColorHex)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .width(230.dp)
+                            .border(1.dp, vColor.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(vColor.copy(alpha = 0.22f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = variant.universeCode.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = vColor
+                                    )
+                                }
+                                Text(
+                                    text = variant.roleLabel.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CollectorGold
+                                )
+                            }
+                            Text(
+                                text = variant.variantName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = variant.differenceNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // FEATURE #5B: MUST-READ COMIC STORYLINES GUIDE (WITH CHECKLIST)
+            SectionHeader(
+                icon = Icons.Filled.MenuBook,
+                title = "MUST-READ COMICS GUIDE",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                mustReadComics.forEach { comic ->
+                    val isRead = comic.id in readComicIds
+                    Surface(
+                        onClick = { onToggleReadComic(comic.id) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (isRead) HeroBadgeGreen.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .testTag("comic_story_${comic.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = if (isRead) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+                                contentDescription = if (isRead) "Marked as read" else "Mark comic as read",
+                                tint = if (isRead) HeroBadgeGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(22.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = comic.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(MarvelCrimson.copy(alpha = 0.2f))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = comic.tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CollectorGold
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${comic.issues} • ${comic.year}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CollectorGold
+                                )
+                                Text(
+                                    text = comic.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -530,6 +710,16 @@ fun CharacterDetailScreen(
             }
         }
     }
+
+    if (showHdGallery) {
+        FullScreenPortraitGallery(
+            character = character,
+            activeCostume = activeCostume,
+            onSelectCostume = onSelectCostume,
+            onShareCard = triggerShareCard,
+            onDismiss = { showHdGallery = false }
+        )
+    }
 }
 
 @Composable
@@ -621,7 +811,6 @@ private fun CostumeSelectorCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Suit Color Swatches Pill
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)

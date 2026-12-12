@@ -20,6 +20,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class CodexTab(val label: String) {
+    VAULT("Vault"),
+    VERSUS("Versus"),
+    SQUAD("Squad"),
+    QUIZ("Quiz")
+}
+
 data class RandomSpotlightState(
     val character: MarvelCharacter,
     val costume: MarvelCostume,
@@ -28,6 +35,7 @@ data class RandomSpotlightState(
 )
 
 data class MarvelCodexUiState(
+    val activeTab: CodexTab = CodexTab.VAULT,
     val browseMode: ArchiveBrowseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
     val wikiScope: WikiUniverseScope = WikiUniverseScope.ALL_MULTIVERSE,
     val selectedLetter: String = "A",
@@ -44,6 +52,15 @@ data class MarvelCodexUiState(
     val selectedTeam: MarvelTeam = MarvelTeam.ALL,
     val sortOption: SortOption = SortOption.FEATURED,
     val favoriteIds: Set<String> = emptySet(),
+    val squadIds: List<String> = emptyList(),
+    val squadName: String = "My Marvel Dream Team",
+    val bestHigherLowerStreak: Int = 0,
+    val bestTriviaScore: Int = 0,
+    val readComicIds: Set<String> = emptySet(),
+    val versusFighterAId: String = "iron-man",
+    val versusCostumeAId: String = "im-hulkbuster",
+    val versusFighterBId: String = "hulk",
+    val versusCostumeBId: String = "hulk-gladiator",
     val selectedCharacter: MarvelCharacter? = null,
     val selectedCostumeId: String? = null,
     val isHydratingDossier: Boolean = false,
@@ -55,6 +72,25 @@ data class MarvelCodexUiState(
         get() {
             val hero = selectedCharacter ?: return null
             return hero.costumes.firstOrNull { it.id == selectedCostumeId } ?: hero.defaultCostume
+        }
+
+    val squadMembers: List<MarvelCharacter>
+        get() = squadIds.mapNotNull { id -> allCharacters.firstOrNull { it.id == id } }
+
+    val versusFighterA: MarvelCharacter?
+        get() = allCharacters.firstOrNull { it.id == versusFighterAId } ?: allCharacters.firstOrNull()
+
+    val versusCostumeA: MarvelCostume?
+        get() = versusFighterA?.let { ch ->
+            ch.costumes.firstOrNull { it.id == versusCostumeAId } ?: ch.defaultCostume
+        }
+
+    val versusFighterB: MarvelCharacter?
+        get() = allCharacters.firstOrNull { it.id == versusFighterBId } ?: allCharacters.getOrNull(1) ?: allCharacters.firstOrNull()
+
+    val versusCostumeB: MarvelCostume?
+        get() = versusFighterB?.let { ch ->
+            ch.costumes.firstOrNull { it.id == versusCostumeBId } ?: ch.defaultCostume
         }
 
     val displayedCharacters: List<MarvelCharacter>
@@ -104,24 +140,29 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-        observeFavorites()
+        observeStoredPrefs()
         syncFullMarvelArchive()
         fetchLiveDatabaseCounts()
         loadWikiDirectory(reset = true)
     }
 
-    private fun observeFavorites() {
+    private fun observeStoredPrefs() {
         viewModelScope.launch {
-            favoritesStore.favoriteIds.collect { favs ->
+            favoritesStore.prefsFlow.collect { stored ->
                 _uiState.update { state ->
                     state.copy(
-                        favoriteIds = favs,
+                        favoriteIds = stored.favoriteIds,
+                        squadIds = stored.squadIds,
+                        squadName = stored.squadName,
+                        bestHigherLowerStreak = stored.bestHigherLowerStreak,
+                        bestTriviaScore = stored.bestTriviaScore,
+                        readComicIds = stored.readComicIds,
                         filteredCharacters = applyFilters(
                             characters = state.allCharacters,
                             query = state.searchQuery,
                             team = state.selectedTeam,
                             sort = state.sortOption,
-                            favorites = favs
+                            favorites = stored.favoriteIds
                         )
                     )
                 }
@@ -166,6 +207,130 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun onSelectTab(tab: CodexTab) {
+        _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    // --- Versus Battle Mode Actions ---
+    fun selectVersusFighterA(character: MarvelCharacter) {
+        _uiState.update {
+            it.copy(
+                versusFighterAId = character.id,
+                versusCostumeAId = character.defaultCostume.id
+            )
+        }
+    }
+
+    fun selectVersusCostumeA(costumeId: String) {
+        _uiState.update { it.copy(versusCostumeAId = costumeId) }
+    }
+
+    fun selectVersusFighterB(character: MarvelCharacter) {
+        _uiState.update {
+            it.copy(
+                versusFighterBId = character.id,
+                versusCostumeBId = character.defaultCostume.id
+            )
+        }
+    }
+
+    fun selectVersusCostumeB(costumeId: String) {
+        _uiState.update { it.copy(versusCostumeBId = costumeId) }
+    }
+
+    fun swapVersusFighters() {
+        _uiState.update {
+            it.copy(
+                versusFighterAId = it.versusFighterBId,
+                versusCostumeAId = it.versusCostumeBId,
+                versusFighterBId = it.versusFighterAId,
+                versusCostumeBId = it.versusCostumeAId
+            )
+        }
+    }
+
+    fun randomizeVersusMatchup() {
+        val pool = _uiState.value.allCharacters
+        if (pool.size < 2) return
+        val pair = pool.shuffled().take(2)
+        val heroA = pair[0]
+        val heroB = pair[1]
+        _uiState.update {
+            it.copy(
+                versusFighterAId = heroA.id,
+                versusCostumeAId = heroA.costumes.random().id,
+                versusFighterBId = heroB.id,
+                versusCostumeBId = heroB.costumes.random().id
+            )
+        }
+    }
+
+    // --- Dream Team Squad Actions ---
+    fun assignSquadSlot(slotIndex: Int, character: MarvelCharacter) {
+        val current = _uiState.value.squadIds.toMutableList()
+        current.remove(character.id)
+        if (slotIndex < current.size) {
+            current[slotIndex] = character.id
+        } else {
+            current.add(character.id)
+        }
+        val finalIds = current.take(6)
+        viewModelScope.launch {
+            favoritesStore.saveSquadIds(finalIds)
+        }
+    }
+
+    fun removeFromSquad(characterId: String) {
+        val updated = _uiState.value.squadIds.filterNot { it == characterId }
+        viewModelScope.launch {
+            favoritesStore.saveSquadIds(updated)
+        }
+    }
+
+    fun updateSquadName(name: String) {
+        _uiState.update { it.copy(squadName = name) }
+        viewModelScope.launch {
+            favoritesStore.saveSquadName(name)
+        }
+    }
+
+    fun autoBuildRandomSquad() {
+        val pool = _uiState.value.allCharacters
+        if (pool.isEmpty()) return
+        val featured = pool.filter { it.isFeatured }.shuffled()
+        val others = pool.filterNot { it.isFeatured }.shuffled()
+        val picked = (featured.take(4) + others.take(2)).distinctBy { it.id }.take(6).map { it.id }
+        viewModelScope.launch {
+            favoritesStore.saveSquadIds(picked)
+        }
+    }
+
+    fun clearSquad() {
+        viewModelScope.launch {
+            favoritesStore.saveSquadIds(emptyList())
+        }
+    }
+
+    // --- Quiz & Reading Guide Actions ---
+    fun recordHigherLowerStreak(streak: Int) {
+        viewModelScope.launch {
+            favoritesStore.updateBestHigherLowerStreak(streak)
+        }
+    }
+
+    fun recordTriviaScore(score: Int) {
+        viewModelScope.launch {
+            favoritesStore.updateBestTriviaScore(score)
+        }
+    }
+
+    fun toggleReadComic(comicId: String) {
+        viewModelScope.launch {
+            favoritesStore.toggleReadComic(comicId)
+        }
+    }
+
+    // --- Vault Browse & Search Actions ---
     fun onSelectBrowseMode(mode: ArchiveBrowseMode) {
         _uiState.update { it.copy(browseMode = mode) }
         if (mode == ArchiveBrowseMode.FULL_MULTIVERSE && _uiState.value.wikiDirectoryCharacters.isEmpty()) {
@@ -389,7 +554,6 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
             }
 
             val previewPool = (_uiState.value.wikiDirectoryCharacters + localPool).ifEmpty { localPool }
-            // Rapid slot-reel animation while the live 20,000+ Marvel Database call resolves in parallel!
             repeat(7) { step ->
                 val previewHero = previewPool.random()
                 val previewSuit = previewHero.costumes.random()
