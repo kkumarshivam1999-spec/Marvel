@@ -119,6 +119,7 @@ fun FullScreenPortraitGallery(
                     SubcomposeAsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(url)
+                            .addHeader("User-Agent", "MarvelCodexAndroid/1.0 (Educational Comic Encyclopedia)")
                             .crossfade(250)
                             .build(),
                         contentDescription = "${character.name} HD portrait in ${activeCostume.name}",
@@ -208,6 +209,7 @@ fun FullScreenPortraitGallery(
                     .padding(top = 12.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val activeIdx = (character.costumes.indexOfFirst { it.id == activeCostume.id } + 1).coerceAtLeast(1)
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(
                         text = "${character.name.uppercase()} • ${activeCostume.name}",
@@ -217,7 +219,7 @@ fun FullScreenPortraitGallery(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${activeCostume.era} • ${activeCostume.classification}",
+                        text = "SUIT $activeIdx / ${character.costumes.size} • ${activeCostume.era} • ${activeCostume.classification}",
                         style = MaterialTheme.typography.bodySmall,
                         color = CollectorGold,
                         maxLines = 1,

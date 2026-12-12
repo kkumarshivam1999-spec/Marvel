@@ -64,6 +64,8 @@ data class MarvelCodexUiState(
     val selectedCharacter: MarvelCharacter? = null,
     val selectedCostumeId: String? = null,
     val isHydratingDossier: Boolean = false,
+    val isLoadingCostumes: Boolean = false,
+    val isLoadingMoreCostumes: Boolean = false,
     val isSyncingArchive: Boolean = true,
     val totalCostumeCount: Int = 0,
     val randomSpotlight: RandomSpotlightState? = null
@@ -122,6 +124,8 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
     private var wikiSearchJob: Job? = null
     private var wikiDirectoryJob: Job? = null
     private var hydrateJob: Job? = null
+    private var costumeHydrateJob: Job? = null
+    private var moreCostumesJob: Job? = null
 
     init {
         val initial = repository.getInitialCuratedCharacters()
@@ -219,6 +223,9 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                 versusCostumeAId = character.defaultCostume.id
             )
         }
+        if (!character.areFullCostumesLoaded) {
+            hydrateCostumesSilently(character)
+        }
     }
 
     fun selectVersusCostumeA(costumeId: String) {
@@ -231,6 +238,9 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                 versusFighterBId = character.id,
                 versusCostumeBId = character.defaultCostume.id
             )
+        }
+        if (!character.areFullCostumesLoaded) {
+            hydrateCostumesSilently(character)
         }
     }
 
@@ -471,58 +481,127 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openCharacter(character: MarvelCharacter, costumeId: String? = null) {
+        // Use latest cached version from allCharacters if it already has full costumes loaded
+        val latest = _uiState.value.allCharacters.firstOrNull { it.id == character.id }
+            ?.takeIf { it.areFullCostumesLoaded }
+            ?: character
+
         _uiState.update {
             it.copy(
-                selectedCharacter = character,
-                selectedCostumeId = costumeId ?: character.defaultCostume.id,
+                selectedCharacter = latest,
+                selectedCostumeId = costumeId ?: latest.defaultCostume.id,
                 randomSpotlight = null,
-                isHydratingDossier = !character.isWikiDetailLoaded
+                isHydratingDossier = !latest.isWikiDetailLoaded,
+                isLoadingCostumes = !latest.areFullCostumesLoaded,
+                isLoadingMoreCostumes = false
             )
         }
 
-        if (!character.isWikiDetailLoaded && character.wikiPageTitle != null) {
-            hydrateWikiCharacter(character)
+        if (!latest.isWikiDetailLoaded && latest.wikiPageTitle != null) {
+            hydrateWikiCharacter(latest)
+        } else if (!latest.areFullCostumesLoaded) {
+            hydrateCompleteCostumes(latest)
         }
     }
 
     private fun hydrateWikiCharacter(character: MarvelCharacter) {
         hydrateJob?.cancel()
+        costumeHydrateJob?.cancel()
         hydrateJob = viewModelScope.launch {
-            _uiState.update { it.copy(isHydratingDossier = true) }
+            _uiState.update { it.copy(isHydratingDossier = true, isLoadingCostumes = true) }
             repository.fetchFullWikiCharacterDossier(character).onSuccess { enriched ->
-                _uiState.update { state ->
-                    val updatedSelected = if (state.selectedCharacter?.id == enriched.id) enriched else state.selectedCharacter
-                    val updatedCostumeId = if (state.selectedCharacter?.id == enriched.id) {
-                        enriched.costumes.firstOrNull { it.id == state.selectedCostumeId }?.id
-                            ?: enriched.defaultCostume.id
-                    } else {
-                        state.selectedCostumeId
-                    }
-                    state.copy(
-                        selectedCharacter = updatedSelected,
-                        selectedCostumeId = updatedCostumeId,
-                        isHydratingDossier = false,
-                        wikiDirectoryCharacters = state.wikiDirectoryCharacters.map {
-                            if (it.id == enriched.id) enriched else it
-                        },
-                        wikiSearchResults = state.wikiSearchResults.map {
-                            if (it.id == enriched.id) enriched else it
-                        }
-                    )
-                }
+                applyUpdatedCharacter(enriched, clearDossierLoading = true, clearCostumeLoading = true)
             }.onFailure {
-                _uiState.update { it.copy(isHydratingDossier = false) }
+                _uiState.update { it.copy(isHydratingDossier = false, isLoadingCostumes = false) }
             }
+        }
+    }
+
+    private fun hydrateCompleteCostumes(character: MarvelCharacter) {
+        costumeHydrateJob?.cancel()
+        costumeHydrateJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCostumes = true) }
+            repository.fetchCompleteCostumesForCharacter(character).onSuccess { enriched ->
+                applyUpdatedCharacter(enriched, clearDossierLoading = false, clearCostumeLoading = true)
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingCostumes = false) }
+            }
+        }
+    }
+
+    private fun hydrateCostumesSilently(character: MarvelCharacter) {
+        viewModelScope.launch {
+            repository.fetchCompleteCostumesForCharacter(character).onSuccess { enriched ->
+                applyUpdatedCharacter(enriched, clearDossierLoading = false, clearCostumeLoading = false)
+            }
+        }
+    }
+
+    fun loadMoreCostumesForCurrentCharacter() {
+        val current = _uiState.value.selectedCharacter ?: return
+        if (_uiState.value.isLoadingMoreCostumes || current.costumesContinueToken == null) return
+
+        moreCostumesJob?.cancel()
+        moreCostumesJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreCostumes = true) }
+            repository.fetchMoreCostumesForCharacter(current).onSuccess { updated ->
+                applyUpdatedCharacter(updated, clearDossierLoading = false, clearCostumeLoading = false)
+                _uiState.update { it.copy(isLoadingMoreCostumes = false) }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingMoreCostumes = false) }
+            }
+        }
+    }
+
+    private fun applyUpdatedCharacter(
+        enriched: MarvelCharacter,
+        clearDossierLoading: Boolean,
+        clearCostumeLoading: Boolean
+    ) {
+        _uiState.update { state ->
+            val updatedSelected = if (state.selectedCharacter?.id == enriched.id) enriched else state.selectedCharacter
+            val updatedCostumeId = if (state.selectedCharacter?.id == enriched.id) {
+                enriched.costumes.firstOrNull { it.id == state.selectedCostumeId }?.id
+                    ?: enriched.defaultCostume.id
+            } else {
+                state.selectedCostumeId
+            }
+            val updatedAll = state.allCharacters.map { if (it.id == enriched.id) enriched else it }
+            state.copy(
+                selectedCharacter = updatedSelected,
+                selectedCostumeId = updatedCostumeId,
+                isHydratingDossier = if (clearDossierLoading) false else state.isHydratingDossier,
+                isLoadingCostumes = if (clearCostumeLoading) false else state.isLoadingCostumes,
+                allCharacters = updatedAll,
+                filteredCharacters = applyFilters(
+                    characters = updatedAll,
+                    query = state.searchQuery,
+                    team = state.selectedTeam,
+                    sort = state.sortOption,
+                    favorites = state.favoriteIds
+                ),
+                totalCostumeCount = updatedAll.sumOf { it.costumes.size },
+                wikiDirectoryCharacters = state.wikiDirectoryCharacters.map {
+                    if (it.id == enriched.id) enriched else it
+                },
+                wikiSearchResults = state.wikiSearchResults.map {
+                    if (it.id == enriched.id) enriched else it
+                }
+            )
         }
     }
 
     fun closeCharacter() {
         hydrateJob?.cancel()
+        costumeHydrateJob?.cancel()
+        moreCostumesJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedCharacter = null,
                 selectedCostumeId = null,
-                isHydratingDossier = false
+                isHydratingDossier = false,
+                isLoadingCostumes = false,
+                isLoadingMoreCostumes = false
             )
         }
     }

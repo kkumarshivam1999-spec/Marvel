@@ -8,11 +8,18 @@ import com.example.data.model.MarvelCharacter
 import com.example.data.model.MarvelCostume
 import com.example.data.model.MarvelTeam
 import com.example.data.model.StatModifiers
+import com.example.data.remote.MarvelCostumeWikiMapper
 import com.example.data.remote.MarvelWikiApiService
 import com.example.data.remote.MarvelWikiParser
+import com.example.data.remote.ResolvedWikiImage
 import com.example.data.remote.SuperheroApiService
 import com.example.data.remote.SuperheroDto
+import com.example.data.remote.WikiCostumeSourceSpec
+import com.example.data.remote.WikiPageDto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -34,6 +41,7 @@ class MarvelRepository(
         CuratedMarvelCatalogPart1.characters + CuratedMarvelCatalogPart2.characters
 
     private val enrichedWikiCache = ConcurrentHashMap<String, MarvelCharacter>()
+    private val completeCostumesCache = ConcurrentHashMap<String, MarvelCharacter>()
 
     private val randomPrefixes = listOf(
         "A", "Al", "An", "Ar", "B", "Ba", "Be", "Bl", "Br", "C", "Ca", "Ch", "Cl", "Co", "Cr",
@@ -150,32 +158,350 @@ class MarvelRepository(
                     ?: return@runCatching character.copy(isWikiDetailLoaded = true)
 
                 val imageFileTitles = MarvelWikiParser.filterCharacterImageTitles(page.images)
-                val galleryPairs: List<Pair<String, String>> = if (imageFileTitles.isNotEmpty()) {
-                    runCatching {
-                        val imgResp = wikiApiService.getImageUrls(
-                            fileTitles = imageFileTitles.joinToString("|")
-                        )
-                        imgResp.query?.pages.orEmpty().mapNotNull { imgPage ->
-                            val title = imgPage.title ?: return@mapNotNull null
-                            val rawUrl = imgPage.imageinfo?.firstOrNull()?.thumburl
-                                ?: imgPage.imageinfo?.firstOrNull()?.url
-                                ?: return@mapNotNull null
-                            title to MarvelWikiParser.cleanFandomImageUrl(rawUrl)
-                        }
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
+                val galleryPairs: List<Pair<String, String>> = resolveFileTitlesInBatches(imageFileTitles)
+                    .map { it.fileTitle to it.imageUrl }
 
                 val enriched = MarvelWikiParser.enrichWithFullWikiPage(
                     base = character,
                     page = page,
                     galleryUrls = galleryPairs
                 )
-                enrichedWikiCache[character.id] = enriched
-                enriched
+                // Immediately expand with complete real-picture costume gallery & categories
+                val withFullCostumes = fetchCompleteCostumesForCharacter(enriched).getOrDefault(enriched)
+                enrichedWikiCache[character.id] = withFullCostumes
+                withFullCostumes
             }
         }
+
+    /**
+     * Fetches EVERY available real-picture Marvel costume, armor model, and comic appearance
+     * for ANY character (curated flagship, 380+ API hero, or 100,000+ Wiki character)
+     * directly from Marvel Database categories, character image categories, `/Gallery` subpages,
+     * and suit articles.
+     */
+    suspend fun fetchCompleteCostumesForCharacter(character: MarvelCharacter): Result<MarvelCharacter> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                completeCostumesCache[character.id]?.let { return@runCatching it }
+
+                val spec = resolveCostumeSourceSpec(character)
+                    ?: return@runCatching character.copy(areFullCostumesLoaded = true)
+
+                val wikiTitle = spec.wikiPageTitle
+
+                coroutineScope {
+                    // 1. Dedicated suit/armor categories (e.g. Category:Iron Man Armor, Category:Spider-Man Suits)
+                    val categoryCostumeDeferred = spec.costumeCategories.map { cat ->
+                        async {
+                            runCatching {
+                                cat to wikiApiService.getCategoryCostumePages(
+                                    categoryTitle = cat,
+                                    limit = 50
+                                )
+                            }.getOrNull()
+                        }
+                    }
+
+                    // 2. Character's official Marvel Database Image Category (returns up to 50 real photos directly!)
+                    val primaryImageCategory = "Category:$wikiTitle/Images"
+                    val imageCatTargets = (listOf(primaryImageCategory) + spec.extraImageCategories).distinct()
+                    val imageCategoryDeferred = imageCatTargets.map { imgCat ->
+                        async {
+                            runCatching {
+                                imgCat to wikiApiService.getCategoryImages(
+                                    categoryTitle = imgCat,
+                                    limit = 50
+                                )
+                            }.getOrNull()
+                        }
+                    }
+
+                    // 3. Character's /Gallery subpage (gives human-curated costume captions + extra files)
+                    val gallerySubpageDeferred = async {
+                        runCatching {
+                            wikiApiService.getCharacterGalleryPage(title = "$wikiTitle/Gallery")
+                        }.getOrNull()
+                    }
+
+                    // 4. Main character page images (fallback if image category is sparse)
+                    val mainPageDeferred = async {
+                        runCatching {
+                            wikiApiService.getFullCharacterPage(title = wikiTitle)
+                        }.getOrNull()
+                    }
+
+                    // 5. Targeted suit / armor / costume article searches
+                    val searchQueries = spec.suitSearchQueries.take(3)
+                    val searchDeferred = searchQueries.map { q ->
+                        async {
+                            runCatching {
+                                wikiApiService.searchMarvelCharacters(searchQuery = q, limit = 25)
+                            }.getOrNull()
+                        }
+                    }
+
+                    val catResponses = categoryCostumeDeferred.awaitAll().filterNotNull()
+                    val imgCatResponses = imageCategoryDeferred.awaitAll().filterNotNull()
+                    val galleryPage = gallerySubpageDeferred.await()?.query?.pages?.firstOrNull()
+                    val mainPage = mainPageDeferred.await()?.query?.pages?.firstOrNull()
+                    val searchResponses = searchDeferred.awaitAll().filterNotNull()
+
+                    // Track pagination token so the user can load 100% of costumes even beyond 50!
+                    var continueToken: String? = null
+                    var continueCategory: String? = null
+
+                    val articlePages = mutableListOf<WikiPageDto>()
+                    catResponses.forEach { (catTitle, resp) ->
+                        val pages = resp.query?.pages.orEmpty()
+                        articlePages.addAll(pages)
+                        if (continueToken == null && resp.continueData?.gcmcontinue != null) {
+                            continueToken = resp.continueData.gcmcontinue
+                            continueCategory = "cat:$catTitle"
+                        }
+                    }
+
+                    // Add suit/armor search results that look like real costumes/armors/suits
+                    val costumeKeywords = listOf("armor", "suit", "costume", "uniform", "habit", "symbiote", "buster", "model", "mark", "iron", "stealth", "noir", "2099", "x-force", "phoenix", "weapon", "god", "king", "maestro", "ronin", "knight")
+                    searchResponses.forEach { resp ->
+                        resp.query?.pages.orEmpty().forEach { page ->
+                            val titleLower = page.title?.lowercase().orEmpty()
+                            if (page.thumbnail?.source != null && costumeKeywords.any { titleLower.contains(it) }) {
+                                articlePages.add(page)
+                            }
+                        }
+                    }
+
+                    // Parse human captions from /Gallery and main page wikitext
+                    val galleryCaptions = mutableMapOf<String, String>()
+                    val galleryWikitext = galleryPage?.revisions?.firstOrNull()?.slots?.main?.content.orEmpty()
+                    val mainWikitext = mainPage?.revisions?.firstOrNull()?.slots?.main?.content.orEmpty()
+                    galleryCaptions.putAll(MarvelCostumeWikiMapper.parseGalleryCaptions(mainWikitext))
+                    galleryCaptions.putAll(MarvelCostumeWikiMapper.parseGalleryCaptions(galleryWikitext))
+
+                    // Collect resolved real images from Category:<Title>/Images
+                    val resolvedImages = mutableListOf<ResolvedWikiImage>()
+                    val seenFileKeys = mutableSetOf<String>()
+
+                    imgCatResponses.forEach { (imgCatTitle, resp) ->
+                        if (continueToken == null && resp.continueData?.gcmcontinue != null) {
+                            continueToken = resp.continueData.gcmcontinue
+                            continueCategory = "imgcat:$imgCatTitle"
+                        }
+                        resp.query?.pages.orEmpty().forEach { imgPage ->
+                            val title = imgPage.title ?: return@forEach
+                            if (!MarvelCostumeWikiMapper.isUsableImageFilename(title)) return@forEach
+                            val rawUrl = imgPage.imageinfo?.firstOrNull()?.thumburl
+                                ?: imgPage.imageinfo?.firstOrNull()?.url
+                                ?: return@forEach
+                            val cleanUrl = MarvelWikiParser.cleanFandomImageUrl(rawUrl)
+                            val key = title.lowercase().replace("_", " ")
+                            if (cleanUrl.isNotBlank() && seenFileKeys.add(key)) {
+                                val caption = galleryCaptions[title]
+                                    ?: galleryCaptions[title.replace("_", " ")]
+                                resolvedImages.add(
+                                    ResolvedWikiImage(
+                                        fileTitle = title,
+                                        imageUrl = cleanUrl,
+                                        caption = caption?.takeIf { it.isNotBlank() }
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // Resolve extra files mentioned in /Gallery or main page that weren't in the image category batch
+                    val extraFileTitles = buildList {
+                        addAll(galleryCaptions.keys.filter { it.startsWith("File:") })
+                        addAll(MarvelWikiParser.filterCharacterImageTitles(galleryPage?.images))
+                        addAll(MarvelWikiParser.filterCharacterImageTitles(mainPage?.images))
+                    }
+                        .filter { MarvelCostumeWikiMapper.isUsableImageFilename(it) }
+                        .distinctBy { it.lowercase().replace("_", " ") }
+                        .filter { it.lowercase().replace("_", " ") !in seenFileKeys }
+                        .take(36)
+
+                    if (extraFileTitles.isNotEmpty()) {
+                        resolveFileTitlesInBatches(extraFileTitles).forEach { resolved ->
+                            val key = resolved.fileTitle.lowercase().replace("_", " ")
+                            if (seenFileKeys.add(key)) {
+                                val caption = galleryCaptions[resolved.fileTitle]
+                                    ?: galleryCaptions[resolved.fileTitle.replace("_", " ")]
+                                resolvedImages.add(
+                                    resolved.copy(caption = caption?.takeIf { it.isNotBlank() })
+                                )
+                            }
+                        }
+                    }
+
+                    val articleCostumes = MarvelCostumeWikiMapper.buildCostumesFromArticlePages(
+                        characterId = character.id,
+                        characterName = character.name,
+                        alignment = character.alignment,
+                        pages = articlePages.distinctBy { it.pageid ?: it.title }
+                    )
+
+                    val galleryCostumes = MarvelCostumeWikiMapper.buildCostumesFromWikiImages(
+                        characterId = character.id,
+                        characterName = character.name,
+                        universe = character.universe,
+                        alignment = character.alignment,
+                        images = resolvedImages
+                    )
+
+                    val mergedCostumes = MarvelCostumeWikiMapper.mergeCostumesWithRealPhotos(
+                        character = character,
+                        articleCostumes = articleCostumes,
+                        galleryCostumes = galleryCostumes
+                    )
+
+                    val updated = character.copy(
+                        wikiPageTitle = wikiTitle,
+                        costumes = mergedCostumes,
+                        areFullCostumesLoaded = true,
+                        costumesContinueToken = continueToken,
+                        costumesContinueCategory = continueCategory
+                    )
+                    completeCostumesCache[character.id] = updated
+                    updated
+                }
+            }
+        }
+
+    /**
+     * Loads the next batch of up to 50 real-picture costumes from Marvel Database
+     * for characters who have extensive costume/armor archives (like Iron Man, Spider-Man, Wolverine, Storm).
+     */
+    suspend fun fetchMoreCostumesForCharacter(character: MarvelCharacter): Result<MarvelCharacter> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = character.costumesContinueToken ?: return@runCatching character
+                val source = character.costumesContinueCategory ?: return@runCatching character
+
+                val (newCostumes, nextToken) = when {
+                    source.startsWith("cat:") -> {
+                        val catTitle = source.removePrefix("cat:")
+                        val resp = wikiApiService.getCategoryCostumePages(
+                            categoryTitle = catTitle,
+                            limit = 50,
+                            continueToken = token
+                        )
+                        val costumes = MarvelCostumeWikiMapper.buildCostumesFromArticlePages(
+                            characterId = character.id,
+                            characterName = character.name,
+                            alignment = character.alignment,
+                            pages = resp.query?.pages.orEmpty()
+                        )
+                        costumes to resp.continueData?.gcmcontinue
+                    }
+                    source.startsWith("imgcat:") -> {
+                        val imgCatTitle = source.removePrefix("imgcat:")
+                        val resp = wikiApiService.getCategoryImages(
+                            categoryTitle = imgCatTitle,
+                            limit = 50,
+                            continueToken = token
+                        )
+                        val images = resp.query?.pages.orEmpty().mapNotNull { imgPage ->
+                            val title = imgPage.title ?: return@mapNotNull null
+                            if (!MarvelCostumeWikiMapper.isUsableImageFilename(title)) return@mapNotNull null
+                            val rawUrl = imgPage.imageinfo?.firstOrNull()?.thumburl
+                                ?: imgPage.imageinfo?.firstOrNull()?.url
+                                ?: return@mapNotNull null
+                            ResolvedWikiImage(
+                                fileTitle = title,
+                                imageUrl = MarvelWikiParser.cleanFandomImageUrl(rawUrl)
+                            )
+                        }
+                        val costumes = MarvelCostumeWikiMapper.buildCostumesFromWikiImages(
+                            characterId = character.id,
+                            characterName = character.name,
+                            universe = character.universe,
+                            alignment = character.alignment,
+                            images = images
+                        )
+                        costumes to resp.continueData?.gcmcontinue
+                    }
+                    else -> emptyList<MarvelCostume>() to null
+                }
+
+                val merged = MarvelCostumeWikiMapper.mergeCostumesWithRealPhotos(
+                    character = character,
+                    articleCostumes = newCostumes,
+                    galleryCostumes = emptyList()
+                )
+
+                val updated = character.copy(
+                    costumes = merged,
+                    areFullCostumesLoaded = true,
+                    costumesContinueToken = nextToken,
+                    costumesContinueCategory = if (nextToken != null) source else null
+                )
+                completeCostumesCache[character.id] = updated
+                if (enrichedWikiCache.containsKey(character.id)) {
+                    enrichedWikiCache[character.id] = updated
+                }
+                updated
+            }
+        }
+
+    private suspend fun resolveCostumeSourceSpec(character: MarvelCharacter): WikiCostumeSourceSpec? {
+        MarvelCostumeWikiMapper.getSpecForCharacter(character)?.let { return it }
+
+        // Dynamically locate the Earth-616 / Multiverse Marvel Database page for any API character!
+        val queryCandidates = buildList {
+            if (character.realName.isNotBlank() && !character.realName.equals(character.name, ignoreCase = true)) {
+                add("${character.realName} Earth-616")
+            }
+            add("${character.name} Earth-616")
+            add(character.name)
+        }
+
+        for (query in queryCandidates) {
+            val pages = runCatching {
+                wikiApiService.searchMarvelCharacters(searchQuery = query, limit = 8).query?.pages.orEmpty()
+            }.getOrDefault(emptyList())
+
+            val bestTitle = pages
+                .mapNotNull { it.title }
+                .filter { MarvelWikiParser.isCharacterPageTitle(it) }
+                .firstOrNull { it.contains("(Earth-616)", ignoreCase = true) }
+                ?: pages.mapNotNull { it.title }.firstOrNull { MarvelWikiParser.isCharacterPageTitle(it) }
+
+            if (!bestTitle.isNullOrBlank()) {
+                return WikiCostumeSourceSpec(
+                    wikiPageTitle = bestTitle,
+                    suitSearchQueries = listOf(
+                        "${character.name} Costume",
+                        "${character.name} Suit",
+                        "${character.name} Armor"
+                    )
+                )
+            }
+        }
+        return null
+    }
+
+    private suspend fun resolveFileTitlesInBatches(fileTitles: List<String>): List<ResolvedWikiImage> {
+        if (fileTitles.isEmpty()) return emptyList()
+        return coroutineScope {
+            fileTitles.chunked(24).map { chunk ->
+                async {
+                    runCatching {
+                        val imgResp = wikiApiService.getImageUrls(fileTitles = chunk.joinToString("|"))
+                        imgResp.query?.pages.orEmpty().mapNotNull { imgPage ->
+                            val title = imgPage.title ?: return@mapNotNull null
+                            val rawUrl = imgPage.imageinfo?.firstOrNull()?.thumburl
+                                ?: imgPage.imageinfo?.firstOrNull()?.url
+                                ?: return@mapNotNull null
+                            ResolvedWikiImage(
+                                fileTitle = title,
+                                imageUrl = MarvelWikiParser.cleanFandomImageUrl(rawUrl)
+                            )
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }
+    }
 
     suspend fun fetchRandomFrom20kDatabase(categoryTitle: String): Result<MarvelCharacter> =
         withContext(Dispatchers.IO) {
@@ -194,7 +520,7 @@ class MarvelRepository(
                 val picked = (withImages.ifEmpty { candidates }).randomOrNull()
                     ?: error("No Marvel character returned from random slice")
 
-                // Enrich immediately with full wiki Power Grid, biography & costume gallery
+                // Enrich immediately with full wiki Power Grid, biography & complete costume gallery
                 fetchFullWikiCharacterDossier(picked).getOrDefault(picked)
             }
         }

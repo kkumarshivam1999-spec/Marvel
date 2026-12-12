@@ -87,7 +87,10 @@ data class MarvelCostume(
     val imageUrl: String,
     val applySuitColorGrade: Boolean = false,
     val statModifiers: StatModifiers = StatModifiers()
-)
+) {
+    val hasRealSuitPhoto: Boolean
+        get() = imageUrl.isNotBlank() && !applySuitColorGrade
+}
 
 @Immutable
 data class MarvelCharacter(
@@ -95,6 +98,9 @@ data class MarvelCharacter(
     val apiId: Int? = null,
     val wikiPageTitle: String? = null,
     val isWikiDetailLoaded: Boolean = true,
+    val areFullCostumesLoaded: Boolean = false,
+    val costumesContinueToken: String? = null,
+    val costumesContinueCategory: String? = null,
     val universe: String = "Earth-616",
     val name: String,
     val realName: String,

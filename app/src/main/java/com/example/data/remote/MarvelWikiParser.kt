@@ -211,21 +211,9 @@ object MarvelWikiParser {
     fun filterCharacterImageTitles(images: List<WikiImageRefDto>?): List<String> {
         if (images.isNullOrEmpty()) return emptyList()
         return images.mapNotNull { it.title }
-            .filter { title ->
-                val lower = title.lowercase()
-                (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) &&
-                    !lower.contains("logo") &&
-                    !lower.contains("icon") &&
-                    !lower.contains("stub") &&
-                    !lower.contains("wiki") &&
-                    !lower.contains("banner") &&
-                    !lower.contains("flag") &&
-                    !lower.contains("symbol") &&
-                    !lower.contains("disambig") &&
-                    !lower.contains("marvel_database")
-            }
+            .filter { MarvelCostumeWikiMapper.isUsableImageFilename(it) }
             .distinct()
-            .take(8)
+            .take(40)
     }
 
     fun cleanFandomImageUrl(url: String): String {
@@ -400,10 +388,10 @@ object MarvelWikiParser {
             )
         )
 
-        // Add real gallery images from Marvel Database as distinct Costume / Era Variants!
+        // Add ALL real gallery images from Marvel Database as distinct Costume / Era Variants!
         val distinctGallery = extraImages
             .filter { (_, url) -> url.isNotBlank() && url != primaryImageUrl }
-            .take(4)
+            .distinctBy { (_, url) -> url.substringBefore("/revision/latest").lowercase() }
 
         val paletteCycle = listOf(
             Triple(0xFF0F172A, 0xFF38BDF8, 0xFFF5B82E),

@@ -36,7 +36,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.MenuBook
@@ -79,6 +81,7 @@ import com.example.data.model.MarvelCharacter
 import com.example.data.model.MarvelCostume
 import com.example.ui.components.AbilityStatsSection
 import com.example.ui.components.AlignmentPill
+import com.example.ui.components.CostumeArmoryGridDialog
 import com.example.ui.components.FullScreenPortraitGallery
 import com.example.ui.components.MarvelCharacterPortrait
 import com.example.ui.theme.CollectorGold
@@ -94,8 +97,11 @@ fun CharacterDetailScreen(
     activeCostume: MarvelCostume,
     isFavorite: Boolean,
     isHydratingDossier: Boolean = false,
+    isLoadingCostumes: Boolean = false,
+    isLoadingMoreCostumes: Boolean = false,
     readComicIds: Set<String> = emptySet(),
     onToggleReadComic: (String) -> Unit = {},
+    onLoadMoreCostumes: () -> Unit = {},
     onBack: () -> Unit,
     onSelectCostume: (String) -> Unit,
     onRandomCostume: () -> Unit,
@@ -107,6 +113,7 @@ fun CharacterDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showHdGallery by remember { mutableStateOf(false) }
+    var showAllCostumesGrid by remember { mutableStateOf(false) }
 
     val effectiveStats = character.baseStats.withModifiers(activeCostume.statModifiers)
     val animatedSuitAccent by animateColorAsState(
@@ -306,33 +313,88 @@ fun CharacterDetailScreen(
                     title = "${stringResource(R.string.section_costume_armory)} (${character.costumes.size})"
                 )
 
-                if (character.costumes.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
-                        onClick = onRandomCostume,
+                        onClick = { showAllCostumesGrid = true },
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = MarvelCrimson.copy(alpha = 0.2f),
                         modifier = Modifier
-                            .border(1.dp, CollectorGold.copy(alpha = 0.5f), RoundedCornerShape(50))
-                            .testTag("random_suit_button")
+                            .border(1.dp, MarvelCrimson.copy(alpha = 0.65f), RoundedCornerShape(50))
+                            .testTag("open_all_suits_grid_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Shuffle,
-                                contentDescription = null,
-                                tint = CollectorGold,
-                                modifier = Modifier.size(15.dp)
+                                imageVector = Icons.Filled.GridView,
+                                contentDescription = "View all costumes in grid",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = stringResource(R.string.action_random_suit).uppercase(),
+                                text = "ALL SUITS",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CollectorGold
+                                color = Color.White
                             )
                         }
                     }
+
+                    if (character.costumes.size > 1) {
+                        Surface(
+                            onClick = onRandomCostume,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .border(1.dp, CollectorGold.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                .testTag("random_suit_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shuffle,
+                                    contentDescription = null,
+                                    tint = CollectorGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_random_suit).uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CollectorGold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isLoadingCostumes && !isHydratingDossier) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, CollectorGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = CollectorGold
+                    )
+                    Text(
+                        text = "Loading all Marvel Database costumes & real suit pictures for ${character.name}…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CollectorGold
+                    )
                 }
             }
 
@@ -351,6 +413,57 @@ fun CharacterDetailScreen(
                         isSelected = costume.id == activeCostume.id,
                         onClick = { onSelectCostume(costume.id) }
                     )
+                }
+
+                if (character.costumesContinueToken != null) {
+                    item(key = "load_more_costumes_tile") {
+                        Surface(
+                            onClick = onLoadMoreCostumes,
+                            enabled = !isLoadingMoreCostumes,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .width(154.dp)
+                                .height(206.dp)
+                                .border(1.dp, CollectorGold.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                                .testTag("carousel_load_more_costumes")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (isLoadingMoreCostumes) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = CollectorGold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = "Load more costumes",
+                                        tint = CollectorGold,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = if (isLoadingMoreCostumes) "LOADING SUITS…" else "LOAD MORE SUITS",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = CollectorGold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "More in Marvel Archive",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -711,6 +824,23 @@ fun CharacterDetailScreen(
         }
     }
 
+    if (showAllCostumesGrid) {
+        CostumeArmoryGridDialog(
+            character = character,
+            activeCostumeId = activeCostume.id,
+            isLoadingCostumes = isLoadingCostumes,
+            isLoadingMoreCostumes = isLoadingMoreCostumes,
+            onSelectCostume = onSelectCostume,
+            onInspectCostumeHd = { suitId ->
+                onSelectCostume(suitId)
+                showAllCostumesGrid = false
+                showHdGallery = true
+            },
+            onLoadMoreCostumes = onLoadMoreCostumes,
+            onDismiss = { showAllCostumesGrid = false }
+        )
+    }
+
     if (showHdGallery) {
         FullScreenPortraitGallery(
             character = character,
@@ -802,7 +932,7 @@ private fun CostumeSelectorCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(102.dp)
+                    .height(132.dp)
             ) {
                 MarvelCharacterPortrait(
                     name = characterName,

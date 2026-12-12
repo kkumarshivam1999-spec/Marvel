@@ -64,6 +64,7 @@ fun MarvelCharacterPortrait(
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(imageUrl)
+                    .addHeader("User-Agent", "MarvelCodexAndroid/1.0 (Educational Comic Encyclopedia)")
                     .crossfade(280)
                     .build(),
                 contentDescription = contentDescription,

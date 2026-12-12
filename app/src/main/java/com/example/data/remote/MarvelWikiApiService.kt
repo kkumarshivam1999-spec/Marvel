@@ -135,7 +135,52 @@ interface MarvelWikiApiService {
         @Query("pithumbsize") thumbSize: Int = 800,
         @Query("rvprop") rvProp: String = "content",
         @Query("rvslots") rvSlots: String = "main",
-        @Query("imlimit") imLimit: Int = 25
+        @Query("imlimit") imLimit: Int = 50
+    ): WikiQueryResponse
+
+    @GET("api.php")
+    suspend fun getCharacterGalleryPage(
+        @Query("action") action: String = "query",
+        @Query("format") format: String = "json",
+        @Query("formatversion") formatVersion: Int = 2,
+        @Query("titles") title: String,
+        @Query("redirects") redirects: Int = 1,
+        @Query("prop") prop: String = "revisions|images",
+        @Query("rvprop") rvProp: String = "content",
+        @Query("rvslots") rvSlots: String = "main",
+        @Query("imlimit") imLimit: Int = 50
+    ): WikiQueryResponse
+
+    @GET("api.php")
+    suspend fun getCategoryCostumePages(
+        @Query("action") action: String = "query",
+        @Query("format") format: String = "json",
+        @Query("formatversion") formatVersion: Int = 2,
+        @Query("generator") generator: String = "categorymembers",
+        @Query("gcmtitle") categoryTitle: String,
+        @Query("gcmnamespace") namespace: Int = 0,
+        @Query("gcmlimit") limit: Int = 50,
+        @Query("gcmcontinue") continueToken: String? = null,
+        @Query("prop") prop: String = "pageimages|extracts",
+        @Query("pithumbsize") thumbSize: Int = 640,
+        @Query("exintro") exIntro: Int = 1,
+        @Query("explaintext") exPlainText: Int = 1,
+        @Query("exsentences") exSentences: Int = 2
+    ): WikiQueryResponse
+
+    @GET("api.php")
+    suspend fun getCategoryImages(
+        @Query("action") action: String = "query",
+        @Query("format") format: String = "json",
+        @Query("formatversion") formatVersion: Int = 2,
+        @Query("generator") generator: String = "categorymembers",
+        @Query("gcmtitle") categoryTitle: String,
+        @Query("gcmnamespace") namespace: Int = 6,
+        @Query("gcmlimit") limit: Int = 50,
+        @Query("gcmcontinue") continueToken: String? = null,
+        @Query("prop") prop: String = "imageinfo",
+        @Query("iiprop") iiProp: String = "url",
+        @Query("iiurlwidth") iiUrlWidth: Int = 640
     ): WikiQueryResponse
 
     @GET("api.php")
