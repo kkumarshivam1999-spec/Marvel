@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -90,6 +89,8 @@ import com.example.ui.theme.HeroBadgeGreen
 import com.example.ui.theme.MarvelCrimson
 import com.example.ui.theme.VillainBadgeRed
 import com.example.ui.viewmodel.MarvelCodexUiState
+import com.example.ui.viewmodel.OfficialCostumeItem
+import com.example.ui.viewmodel.OfficialSuitCategory
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -105,14 +106,18 @@ fun VaultScreen(
     onLoadMoreWiki: () -> Unit,
     onSelectTeam: (MarvelTeam) -> Unit,
     onSelectSort: (SortOption) -> Unit,
+    onSelectSuitCategory: (OfficialSuitCategory) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onCharacterClick: (MarvelCharacter) -> Unit,
+    onOfficialCostumeClick: (MarvelCharacter, String) -> Unit,
     onRandomHeroClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val displayed = uiState.displayedCharacters
-    val isSearching = uiState.searchQuery.trim().length >= 2
+    val displayedSuits = uiState.displayedOfficialCostumes
+    val isSuitsVaultMode = uiState.browseMode == ArchiveBrowseMode.OFFICIAL_COSTUMES
+    val isSearching = uiState.searchQuery.trim().length >= 2 && !isSuitsVaultMode
 
     Scaffold(
         modifier = modifier,
@@ -151,17 +156,18 @@ fun VaultScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Hero Archive Banner with Live 20,000+ / 70,000+ Counts
+            // Hero Archive Banner with Live 20,000+ Official / 100,000+ Multiverse / 200+ Official Suits Counts
             item(span = { GridItemSpan(maxLineSpan) }) {
                 VaultHeroBanner(
                     earth616Count = uiState.earth616TotalCount,
                     allMultiverseCount = uiState.allMultiverseTotalCount,
-                    isSyncing = uiState.isSyncingArchive || uiState.isLoadingWikiDirectory || uiState.isSearchingWiki,
+                    officialSuitsCount = uiState.curatedOfficialCostumeCount,
+                    isSyncing = uiState.isSyncingArchive || uiState.isLoadingWikiDirectory || uiState.isSearchingWiki || uiState.isHydratingOfficialSuits,
                     onRandomHeroClick = onRandomHeroClick
                 )
             }
 
-            // Global Search Bar (Searches ALL 20,000+ / 70,000+ Marvel Characters Live!)
+            // Global Search Bar (Searches ALL 20,000+ Official Marvel Characters or 200+ Official Suits Live!)
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
@@ -175,7 +181,11 @@ fun VaultScreen(
                         onValueChange = onSearchQueryChange,
                         placeholder = {
                             Text(
-                                text = "Search all 100,000+ Marvel characters & suits…",
+                                text = if (isSuitsVaultMode) {
+                                    "Search 200+ official Marvel costumes & armors…"
+                                } else {
+                                    "Search 20,000+ official Marvel characters & suits…"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -269,7 +279,7 @@ fun VaultScreen(
                 }
             }
 
-            // Browse Mode Segmented Toggle (All 20,000+ Live Archive vs Top 400+ Curated)
+            // Browse Mode 3-Way Segmented Toggle (20K+ Official Archive / Top 400+ / 200+ Official Suits)
             if (!isSearching) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
@@ -280,10 +290,10 @@ fun VaultScreen(
                             .background(MaterialTheme.colorScheme.surface)
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
                             .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         BrowseModeTab(
-                            label = "ALL 100,000+ ARCHIVE",
+                            label = "20K+ OFFICIAL",
                             icon = Icons.Filled.Public,
                             selected = uiState.browseMode == ArchiveBrowseMode.FULL_MULTIVERSE,
                             onClick = { onSelectBrowseMode(ArchiveBrowseMode.FULL_MULTIVERSE) },
@@ -292,13 +302,22 @@ fun VaultScreen(
                                 .testTag("mode_full_multiverse")
                         )
                         BrowseModeTab(
-                            label = "TOP 400+ & TEAMS",
+                            label = "TOP 400+",
                             icon = Icons.Filled.Star,
                             selected = uiState.browseMode == ArchiveBrowseMode.CURATED_ROSTER,
                             onClick = { onSelectBrowseMode(ArchiveBrowseMode.CURATED_ROSTER) },
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.88f)
                                 .testTag("mode_curated_roster")
+                        )
+                        BrowseModeTab(
+                            label = "200+ SUITS",
+                            icon = Icons.Filled.Checkroom,
+                            selected = uiState.browseMode == ArchiveBrowseMode.OFFICIAL_COSTUMES,
+                            onClick = { onSelectBrowseMode(ArchiveBrowseMode.OFFICIAL_COSTUMES) },
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .testTag("mode_official_costumes")
                         )
                     }
                 }
@@ -414,6 +433,38 @@ fun VaultScreen(
                 }
             }
 
+            // Category Chips for 200+ OFFICIAL SUITS Vault Mode
+            if (isSuitsVaultMode) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("official_suits_category_bar")
+                    ) {
+                        items(OfficialSuitCategory.entries, key = { it.name }) { category ->
+                            val selected = uiState.selectedSuitCategory == category
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectSuitCategory(category) },
+                                label = {
+                                    Text(
+                                        text = category.label.uppercase(),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CollectorGold,
+                                    selectedLabelColor = Color(0xFF1A1200),
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("suit_cat_${category.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+
             // Results Status Header
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
@@ -424,6 +475,7 @@ fun VaultScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val statusText = when {
+                        isSuitsVaultMode -> "${displayedSuits.size} OFFICIAL MARVEL COSTUMES"
                         isSearching -> "${displayed.size} MATCHES ACROSS FULL ARCHIVE"
                         uiState.browseMode == ArchiveBrowseMode.FULL_MULTIVERSE ->
                             "DIRECTORY '${uiState.selectedLetter}' • ${displayed.size} LOADED"
@@ -435,10 +487,11 @@ fun VaultScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = if (uiState.browseMode == ArchiveBrowseMode.FULL_MULTIVERSE && !isSearching) {
-                            uiState.wikiScope.label.uppercase()
-                        } else {
-                            "LIVE MARVEL DB"
+                        text = when {
+                            isSuitsVaultMode -> if (uiState.isHydratingOfficialSuits) "SYNCING PHOTOS…" else "OFFICIAL SUIT VAULT"
+                            uiState.browseMode == ArchiveBrowseMode.FULL_MULTIVERSE && !isSearching ->
+                                uiState.wikiScope.label.uppercase()
+                            else -> "LIVE MARVEL DB"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = CollectorGold
@@ -446,8 +499,25 @@ fun VaultScreen(
                 }
             }
 
-            // Loading Spinner when switching letter/scope in 20,000+ mode
-            if (uiState.isLoadingWikiDirectory && displayed.isEmpty()) {
+            if (isSuitsVaultMode) {
+                if (displayedSuits.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyVaultState(onRandomHeroClick = onRandomHeroClick)
+                    }
+                } else {
+                    items(
+                        items = displayedSuits,
+                        key = { "${it.character.id}_${it.costume.id}" }
+                    ) { entry ->
+                        Box(modifier = Modifier.padding(horizontal = 6.dp)) {
+                            OfficialCostumeVaultCard(
+                                entry = entry,
+                                onClick = { onOfficialCostumeClick(entry.character, entry.costume.id) }
+                            )
+                        }
+                    }
+                }
+            } else if (uiState.isLoadingWikiDirectory && displayed.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(
                         modifier = Modifier
@@ -458,7 +528,7 @@ fun VaultScreen(
                     ) {
                         CircularProgressIndicator(color = MarvelCrimson)
                         Text(
-                            text = "Loading Marvel Database (${uiState.selectedLetter})…",
+                            text = "Loading Official Marvel Database (${uiState.selectedLetter})…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -486,7 +556,7 @@ fun VaultScreen(
                     }
                 }
 
-                // Infinite "Load More" Pagination Button for 20,000+ Mode
+                // Infinite "Load More" Pagination Button for 20,000+ Official Mode
                 if (!isSearching &&
                     uiState.browseMode == ArchiveBrowseMode.FULL_MULTIVERSE &&
                     uiState.wikiContinueToken != null
@@ -514,12 +584,12 @@ fun VaultScreen(
                                         color = CollectorGold
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("LOADING MORE MARVEL CHARACTERS…")
+                                    Text("LOADING MORE OFFICIAL CHARACTERS…")
                                 } else {
                                     Icon(Icons.Filled.ExpandMore, contentDescription = null, tint = CollectorGold)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "LOAD MORE FROM 100,000+ ARCHIVE",
+                                        text = "LOAD MORE OFFICIAL MARVEL CHARACTERS",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = CollectorGold
                                     )
@@ -574,12 +644,14 @@ private fun BrowseModeTab(
 private fun VaultHeroBanner(
     earth616Count: Int,
     allMultiverseCount: Int,
+    officialSuitsCount: Int,
     isSyncing: Boolean,
     onRandomHeroClick: () -> Unit
 ) {
     val formatter = remember { NumberFormat.getNumberInstance(Locale.US) }
-    val earth616Text = "${formatter.format(earth616Count)}+ EARTH-616"
+    val earth616Text = "${formatter.format(earth616Count)}+ OFFICIAL"
     val multiverseText = "${formatter.format(allMultiverseCount)}+ MULTIVERSE"
+    val suitsText = "${officialSuitsCount.coerceAtLeast(200)}+ SUITS"
 
     Box(
         modifier = Modifier
@@ -678,7 +750,7 @@ private fun VaultHeroBanner(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "RANDOM 100K+",
+                            text = "RANDOM 20K+",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White
                         )
@@ -698,8 +770,9 @@ private fun VaultHeroBanner(
                     color = Color.White.copy(alpha = 0.78f)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BannerMetricPill(text = earth616Text)
+                    BannerMetricPill(text = suitsText)
                     BannerMetricPill(text = multiverseText)
                 }
             }
@@ -874,6 +947,101 @@ private fun CharacterCollectorCard(
 
             Text(
                 text = character.realName,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfficialCostumeVaultCard(
+    entry: OfficialCostumeItem,
+    onClick: () -> Unit
+) {
+    val suit = entry.costume
+    val hero = entry.character
+    val accent = Color(suit.primaryColorHex)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(0.72f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(
+                width = 1.dp,
+                color = accent.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .testTag("official_suit_card_${suit.id}")
+    ) {
+        MarvelCharacterPortrait(
+            name = "${hero.name} - ${suit.name}",
+            imageUrl = suit.imageUrl.ifBlank { hero.imageUrl },
+            costume = suit,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x440A0C12),
+                        0.45f to Color.Transparent,
+                        0.7f to Color(0xCC0A0C12),
+                        1.0f to Color(0xFA0A0C12)
+                    )
+                )
+        )
+
+        // Hero Owner Pill at Top Left
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xCC0A0C12))
+                .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = hero.name.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = CollectorGold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Bottom Costume Identity & Era
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = suit.classification.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = CollectorGold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = suit.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = suit.era,
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1,

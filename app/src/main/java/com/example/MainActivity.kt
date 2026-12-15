@@ -146,8 +146,12 @@ fun MarvelCodexApp(
                             onLoadMoreWiki = viewModel::loadMoreWikiDirectory,
                             onSelectTeam = viewModel::onSelectTeam,
                             onSelectSort = viewModel::onSelectSort,
+                            onSelectSuitCategory = viewModel::onSelectSuitCategory,
                             onToggleFavorite = viewModel::onToggleFavorite,
                             onCharacterClick = { viewModel.openCharacter(it) },
+                            onOfficialCostumeClick = { character, costumeId ->
+                                viewModel.openCharacter(character, costumeId)
+                            },
                             onRandomHeroClick = { viewModel.triggerRandomHeroSpotlight(fromFull20k = true) },
                             modifier = Modifier.padding(innerPadding)
                         )

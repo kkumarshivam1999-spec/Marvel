@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import com.example.data.catalog.CuratedMarvelCatalogPart1
 import com.example.data.catalog.CuratedMarvelCatalogPart2
+import com.example.data.catalog.OfficialMarvelCostumesExpansion
 import com.example.data.model.AbilityStats
 import com.example.data.model.CharacterAlignment
 import com.example.data.model.MarvelCharacter
@@ -38,7 +39,9 @@ class MarvelRepository(
     private val wikiApiService: MarvelWikiApiService = MarvelWikiApiService.create()
 ) {
     private val curatedRoster: List<MarvelCharacter> =
-        CuratedMarvelCatalogPart1.characters + CuratedMarvelCatalogPart2.characters
+        OfficialMarvelCostumesExpansion.enrichCuratedRoster(
+            CuratedMarvelCatalogPart1.characters + CuratedMarvelCatalogPart2.characters
+        )
 
     private val enrichedWikiCache = ConcurrentHashMap<String, MarvelCharacter>()
     private val completeCostumesCache = ConcurrentHashMap<String, MarvelCharacter>()

@@ -27,6 +27,21 @@ enum class CodexTab(val label: String) {
     QUIZ("Quiz")
 }
 
+enum class OfficialSuitCategory(val label: String) {
+    ALL("All 200+ Suits"),
+    IRON_MAN("Iron Man Armors"),
+    SPIDER_MAN("Spider-Man Suits"),
+    AVENGERS("Avengers"),
+    X_MEN("X-Men"),
+    SYMBIOTES("Symbiotes"),
+    VILLAINS_COSMIC("Villains & Cosmic")
+}
+
+data class OfficialCostumeItem(
+    val character: MarvelCharacter,
+    val costume: MarvelCostume
+)
+
 data class RandomSpotlightState(
     val character: MarvelCharacter,
     val costume: MarvelCostume,
@@ -37,7 +52,9 @@ data class RandomSpotlightState(
 data class MarvelCodexUiState(
     val activeTab: CodexTab = CodexTab.VAULT,
     val browseMode: ArchiveBrowseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
-    val wikiScope: WikiUniverseScope = WikiUniverseScope.ALL_MULTIVERSE,
+    val wikiScope: WikiUniverseScope = WikiUniverseScope.EARTH_616,
+    val selectedSuitCategory: OfficialSuitCategory = OfficialSuitCategory.ALL,
+    val isHydratingOfficialSuits: Boolean = false,
     val selectedLetter: String = "A",
     val earth616TotalCount: Int = 30_000,
     val allMultiverseTotalCount: Int = 100_000,
@@ -95,6 +112,35 @@ data class MarvelCodexUiState(
             ch.costumes.firstOrNull { it.id == versusCostumeBId } ?: ch.defaultCostume
         }
 
+    val curatedOfficialCostumeCount: Int
+        get() = allCharacters.filter { it.isFeatured }.sumOf { it.costumes.size }
+
+    val displayedOfficialCostumes: List<OfficialCostumeItem>
+        get() {
+            val query = searchQuery.trim().lowercase()
+            val featuredChars = allCharacters.filter { it.isFeatured }
+            val allOfficial = featuredChars.flatMap { hero ->
+                hero.costumes.map { suit -> OfficialCostumeItem(hero, suit) }
+            }
+            return allOfficial.filter { (hero, suit) ->
+                val catOk = when (selectedSuitCategory) {
+                    OfficialSuitCategory.ALL -> true
+                    OfficialSuitCategory.IRON_MAN -> hero.id == "iron-man" || suit.name.contains("iron", ignoreCase = true) || suit.name.contains("armor", ignoreCase = true)
+                    OfficialSuitCategory.SPIDER_MAN -> hero.id == "spider-man" || MarvelTeam.SPIDER_VERSE in hero.teams
+                    OfficialSuitCategory.AVENGERS -> MarvelTeam.AVENGERS in hero.teams
+                    OfficialSuitCategory.X_MEN -> MarvelTeam.X_MEN in hero.teams
+                    OfficialSuitCategory.SYMBIOTES -> hero.id in setOf("venom", "carnage") || suit.name.contains("symbiote", ignoreCase = true)
+                    OfficialSuitCategory.VILLAINS_COSMIC -> MarvelTeam.VILLAINS in hero.teams || MarvelTeam.COSMIC in hero.teams
+                }
+                if (!catOk) return@filter false
+                if (query.isEmpty()) return@filter true
+                suit.name.lowercase().contains(query) ||
+                    hero.name.lowercase().contains(query) ||
+                    suit.era.lowercase().contains(query) ||
+                    suit.classification.lowercase().contains(query)
+            }
+        }
+
     val displayedCharacters: List<MarvelCharacter>
         get() {
             val trimmed = searchQuery.trim()
@@ -106,6 +152,7 @@ data class MarvelCodexUiState(
             }
             return when (browseMode) {
                 ArchiveBrowseMode.CURATED_ROSTER -> filteredCharacters
+                ArchiveBrowseMode.OFFICIAL_COSTUMES -> filteredCharacters
                 ArchiveBrowseMode.FULL_MULTIVERSE -> {
                     if (wikiDirectoryCharacters.isNotEmpty()) wikiDirectoryCharacters else filteredCharacters
                 }
@@ -340,11 +387,40 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private var officialSuitsVaultHydrated = false
+
     // --- Vault Browse & Search Actions ---
     fun onSelectBrowseMode(mode: ArchiveBrowseMode) {
         _uiState.update { it.copy(browseMode = mode) }
         if (mode == ArchiveBrowseMode.FULL_MULTIVERSE && _uiState.value.wikiDirectoryCharacters.isEmpty()) {
             loadWikiDirectory(reset = true)
+        } else if (mode == ArchiveBrowseMode.OFFICIAL_COSTUMES && !officialSuitsVaultHydrated) {
+            hydrateTopOfficialSuitPhotos()
+        }
+    }
+
+    fun onSelectSuitCategory(category: OfficialSuitCategory) {
+        _uiState.update { it.copy(selectedSuitCategory = category) }
+        if (!officialSuitsVaultHydrated) {
+            hydrateTopOfficialSuitPhotos()
+        }
+    }
+
+    private fun hydrateTopOfficialSuitPhotos() {
+        officialSuitsVaultHydrated = true
+        viewModelScope.launch {
+            _uiState.update { it.copy(isHydratingOfficialSuits = true) }
+            val priorityIds = listOf(
+                "iron-man", "spider-man", "captain-america", "thor",
+                "wolverine", "hulk", "black-panther", "venom", "doctor-doom", "deadpool"
+            )
+            val targets = _uiState.value.allCharacters.filter { it.id in priorityIds && !it.areFullCostumesLoaded }
+            targets.forEach { hero ->
+                repository.fetchCompleteCostumesForCharacter(hero).onSuccess { enriched ->
+                    applyUpdatedCharacter(enriched, clearDossierLoading = false, clearCostumeLoading = false)
+                }
+            }
+            _uiState.update { it.copy(isHydratingOfficialSuits = false) }
         }
     }
 
