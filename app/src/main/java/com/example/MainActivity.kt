@@ -141,9 +141,6 @@ fun MarvelCodexApp(
                             uiState = uiState,
                             onSearchQueryChange = viewModel::onSearchQueryChange,
                             onSelectBrowseMode = viewModel::onSelectBrowseMode,
-                            onSelectWikiScope = viewModel::onSelectWikiScope,
-                            onSelectLetter = viewModel::onSelectLetter,
-                            onLoadMoreWiki = viewModel::loadMoreWikiDirectory,
                             onSelectTeam = viewModel::onSelectTeam,
                             onSelectSort = viewModel::onSelectSort,
                             onSelectSuitCategory = viewModel::onSelectSuitCategory,
@@ -152,7 +149,8 @@ fun MarvelCodexApp(
                             onOfficialCostumeClick = { character, costumeId ->
                                 viewModel.openCharacter(character, costumeId)
                             },
-                            onRandomHeroClick = { viewModel.triggerRandomHeroSpotlight(fromFull20k = true) },
+                            onRandomHeroClick = { viewModel.triggerRandomHeroSpotlight(fromFull20k = false) },
+                            onLoadMoreOfficialRoster = { viewModel.loadMoreOfficialRoster() },
                             modifier = Modifier.padding(innerPadding)
                         )
                     }
@@ -169,12 +167,15 @@ fun MarvelCodexApp(
                                 costumeA = costumeA,
                                 fighterB = fighterB,
                                 costumeB = costumeB,
+                                tournamentsWon = uiState.tournamentsWon,
                                 onSelectFighterA = viewModel::selectVersusFighterA,
                                 onSelectCostumeA = viewModel::selectVersusCostumeA,
                                 onSelectFighterB = viewModel::selectVersusFighterB,
                                 onSelectCostumeB = viewModel::selectVersusCostumeB,
                                 onSwapFighters = viewModel::swapVersusFighters,
                                 onRandomMatchup = viewModel::randomizeVersusMatchup,
+                                onTournamentCompleted = viewModel::recordTournamentCompleted,
+                                onInspectCharacter = { viewModel.openCharacter(it) },
                                 modifier = Modifier.padding(innerPadding)
                             )
                         }
@@ -185,11 +186,16 @@ fun MarvelCodexApp(
                             allCharacters = uiState.allCharacters,
                             squadMembers = uiState.squadMembers,
                             squadName = uiState.squadName,
+                            tierAssignments = uiState.tierAssignments,
                             onUpdateSquadName = viewModel::updateSquadName,
                             onAssignSlot = viewModel::assignSquadSlot,
                             onRemoveFromSquad = viewModel::removeFromSquad,
                             onAutoBuildRandomSquad = viewModel::autoBuildRandomSquad,
                             onClearSquad = viewModel::clearSquad,
+                            onAssignToTier = viewModel::assignCharacterToTier,
+                            onRemoveFromTier = viewModel::removeCharacterFromTier,
+                            onAutoRankTierList = viewModel::autoRankTierList,
+                            onClearTierList = viewModel::clearTierList,
                             onInspectCharacter = { viewModel.openCharacter(it) },
                             modifier = Modifier.padding(innerPadding)
                         )
@@ -213,7 +219,7 @@ fun MarvelCodexApp(
     uiState.randomSpotlight?.let { spotlight ->
         RandomHeroModal(
             spotlight = spotlight,
-            onRollAgain = { viewModel.triggerRandomHeroSpotlight(fromFull20k = true) },
+            onRollAgain = { viewModel.triggerRandomHeroSpotlight(fromFull20k = false) },
             onOpenDossier = viewModel::openRandomSpotlightDossier,
             onDismiss = viewModel::dismissRandomSpotlight
         )

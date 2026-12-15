@@ -136,12 +136,12 @@ fun RandomHeroModal(
                         }
                         Column {
                             Text(
-                                text = if (spotlight.isRolling) "SCANNING 100,000+ MARVEL ARCHIVE…" else "RANDOM HERO LOCKED",
+                                text = if (spotlight.isRolling) "PICKING RANDOM MARVEL HERO…" else "RANDOM HERO LOCKED",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = CollectorGold
                             )
                             Text(
-                                text = if (spotlight.fromFull20kPool) "ALL 100,000+ MULTIVERSE POOL" else "CURATED HERO & COSTUME",
+                                text = "OFFICIAL MARVEL HERO & COSTUME",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

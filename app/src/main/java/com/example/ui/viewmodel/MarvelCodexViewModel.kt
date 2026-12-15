@@ -11,6 +11,7 @@ import com.example.data.model.SortOption
 import com.example.data.model.WikiUniverseScope
 import com.example.data.repository.FavoritesStore
 import com.example.data.repository.MarvelRepository
+import com.example.data.repository.OfficialRosterCursor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -51,7 +52,7 @@ data class RandomSpotlightState(
 
 data class MarvelCodexUiState(
     val activeTab: CodexTab = CodexTab.VAULT,
-    val browseMode: ArchiveBrowseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
+    val browseMode: ArchiveBrowseMode = ArchiveBrowseMode.CURATED_ROSTER,
     val wikiScope: WikiUniverseScope = WikiUniverseScope.EARTH_616,
     val selectedSuitCategory: OfficialSuitCategory = OfficialSuitCategory.ALL,
     val isHydratingOfficialSuits: Boolean = false,
@@ -74,6 +75,8 @@ data class MarvelCodexUiState(
     val bestHigherLowerStreak: Int = 0,
     val bestTriviaScore: Int = 0,
     val readComicIds: Set<String> = emptySet(),
+    val tierAssignments: Map<String, String> = emptyMap(),
+    val tournamentsWon: Int = 0,
     val versusFighterAId: String = "iron-man",
     val versusCostumeAId: String = "im-hulkbuster",
     val versusFighterBId: String = "hulk",
@@ -84,6 +87,9 @@ data class MarvelCodexUiState(
     val isLoadingCostumes: Boolean = false,
     val isLoadingMoreCostumes: Boolean = false,
     val isSyncingArchive: Boolean = true,
+    val officialRosterTarget: Int = MarvelRepository.FULL_MARVEL_ARCHIVE_FALLBACK_COUNT,
+    val hasMoreOfficialRoster: Boolean = true,
+    val isLoadingMoreOfficialRoster: Boolean = false,
     val totalCostumeCount: Int = 0,
     val randomSpotlight: RandomSpotlightState? = null
 ) {
@@ -146,17 +152,16 @@ data class MarvelCodexUiState(
             val trimmed = searchQuery.trim()
             if (trimmed.length >= 2) {
                 val localMatches = filteredCharacters
-                val localNames = localMatches.map { it.name.lowercase() }.toSet()
-                val uniqueWiki = wikiSearchResults.filter { it.name.lowercase() !in localNames }
-                return localMatches + uniqueWiki
-            }
-            return when (browseMode) {
-                ArchiveBrowseMode.CURATED_ROSTER -> filteredCharacters
-                ArchiveBrowseMode.OFFICIAL_COSTUMES -> filteredCharacters
-                ArchiveBrowseMode.FULL_MULTIVERSE -> {
-                    if (wikiDirectoryCharacters.isNotEmpty()) wikiDirectoryCharacters else filteredCharacters
+                if (wikiSearchResults.isEmpty()) return localMatches
+                val seenIds = localMatches.map { it.id }.toHashSet()
+                val seenTitles = localMatches.mapNotNull { it.wikiPageTitle?.lowercase() }.toHashSet()
+                val extraLiveMatches = wikiSearchResults.filter { candidate ->
+                    val titleKey = candidate.wikiPageTitle?.lowercase()
+                    candidate.id !in seenIds && (titleKey == null || titleKey !in seenTitles)
                 }
+                return localMatches + extraLiveMatches
             }
+            return filteredCharacters
         }
 }
 
@@ -173,6 +178,8 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
     private var hydrateJob: Job? = null
     private var costumeHydrateJob: Job? = null
     private var moreCostumesJob: Job? = null
+    private var officialRosterJob: Job? = null
+    private var officialRosterCursor: OfficialRosterCursor? = OfficialRosterCursor()
 
     init {
         val initial = repository.getInitialCuratedCharacters()
@@ -192,9 +199,8 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         observeStoredPrefs()
-        syncFullMarvelArchive()
         fetchLiveDatabaseCounts()
-        loadWikiDirectory(reset = true)
+        syncFullMarvelArchive()
     }
 
     private fun observeStoredPrefs() {
@@ -208,6 +214,8 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                         bestHigherLowerStreak = stored.bestHigherLowerStreak,
                         bestTriviaScore = stored.bestTriviaScore,
                         readComicIds = stored.readComicIds,
+                        tierAssignments = stored.tierAssignments,
+                        tournamentsWon = stored.tournamentsWon,
                         filteredCharacters = applyFilters(
                             characters = state.allCharacters,
                             query = state.searchQuery,
@@ -236,11 +244,78 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                             favorites = state.favoriteIds
                         ),
                         totalCostumeCount = completeList.sumOf { it.costumes.size },
-                        isSyncingArchive = false
+                        isSyncingArchive = false,
+                        hasMoreOfficialRoster = officialRosterCursor != null
                     )
                 }
             }.onFailure {
                 _uiState.update { it.copy(isSyncingArchive = false) }
+            }
+            // Stream initial waves of official Marvel team/faction characters right away
+            loadMoreOfficialRoster(waves = 3)
+        }
+    }
+
+    fun loadMoreOfficialRoster(waves: Int = 1) {
+        val currentState = _uiState.value
+        if (currentState.isLoadingMoreOfficialRoster) return
+        if (officialRosterCursor == null) {
+            _uiState.update { it.copy(hasMoreOfficialRoster = false) }
+            return
+        }
+
+        officialRosterJob?.cancel()
+        officialRosterJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreOfficialRoster = true) }
+            try {
+                repeat(waves.coerceAtLeast(1)) {
+                    val cursor = officialRosterCursor ?: return@repeat
+                    val existing = _uiState.value.allCharacters
+
+                    val existingNamesLower = existing.map { it.name.lowercase().trim() }.toSet()
+                    val existingIds = existing.map { it.id }.toSet()
+
+                    val batchResult = repository.fetchNextOfficialRosterBatch(
+                        startCursor = cursor,
+                        existingNamesLower = existingNamesLower,
+                        existingIds = existingIds,
+                        targetBatchSize = 60
+                    )
+
+                    val batch = batchResult.getOrNull() ?: return@repeat
+                    officialRosterCursor = batch.nextCursor
+
+                    if (batch.characters.isNotEmpty()) {
+                        _uiState.update { state ->
+                            val existingIdSet = state.allCharacters.map { it.id }.toHashSet()
+                            val uniqueAdditions = batch.characters.filter { existingIdSet.add(it.id) }
+                            val merged = state.allCharacters + uniqueAdditions
+                            state.copy(
+                                allCharacters = merged,
+                                filteredCharacters = applyFilters(
+                                    characters = merged,
+                                    query = state.searchQuery,
+                                    team = state.selectedTeam,
+                                    sort = state.sortOption,
+                                    favorites = state.favoriteIds
+                                ),
+                                totalCostumeCount = merged.sumOf { it.costumes.size },
+                                hasMoreOfficialRoster = batch.nextCursor != null
+                            )
+                        }
+                    }
+
+                    if (batch.nextCursor == null) {
+                        return@repeat
+                    }
+                }
+            } finally {
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingMoreOfficialRoster = false,
+                        hasMoreOfficialRoster = officialRosterCursor != null
+                    )
+                }
             }
         }
     }
@@ -251,7 +326,8 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.update {
                     it.copy(
                         earth616TotalCount = counts.earth616Count,
-                        allMultiverseTotalCount = counts.allMultiverseCount
+                        allMultiverseTotalCount = counts.allMultiverseCount,
+                        officialRosterTarget = counts.allMultiverseCount
                     )
                 }
             }
@@ -387,14 +463,67 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    // --- Custom S–D Tier List & Tournament Actions ---
+    fun assignCharacterToTier(characterId: String, tier: String) {
+        val updated = _uiState.value.tierAssignments.toMutableMap()
+        updated[characterId] = tier
+        viewModelScope.launch {
+            favoritesStore.saveTierAssignments(updated)
+        }
+    }
+
+    fun removeCharacterFromTier(characterId: String) {
+        val updated = _uiState.value.tierAssignments.toMutableMap()
+        updated.remove(characterId)
+        viewModelScope.launch {
+            favoritesStore.saveTierAssignments(updated)
+        }
+    }
+
+    fun autoRankTierList() {
+        val featured = _uiState.value.allCharacters
+            .filter { it.isFeatured }
+            .ifEmpty { _uiState.value.allCharacters.take(20) }
+            .sortedByDescending { it.baseStats.overallRating }
+            .take(18)
+        if (featured.isEmpty()) return
+
+        val ranked = buildMap {
+            featured.forEachIndexed { idx, hero ->
+                val rating = hero.baseStats.overallRating
+                val tier = when {
+                    rating >= 88 || idx < 3 -> "S"
+                    rating >= 80 || idx < 7 -> "A"
+                    rating >= 72 || idx < 11 -> "B"
+                    rating >= 64 || idx < 15 -> "C"
+                    else -> "D"
+                }
+                put(hero.id, tier)
+            }
+        }
+        viewModelScope.launch {
+            favoritesStore.saveTierAssignments(ranked)
+        }
+    }
+
+    fun clearTierList() {
+        viewModelScope.launch {
+            favoritesStore.saveTierAssignments(emptyMap())
+        }
+    }
+
+    fun recordTournamentCompleted() {
+        viewModelScope.launch {
+            favoritesStore.incrementTournamentsWon()
+        }
+    }
+
     private var officialSuitsVaultHydrated = false
 
     // --- Vault Browse & Search Actions ---
     fun onSelectBrowseMode(mode: ArchiveBrowseMode) {
         _uiState.update { it.copy(browseMode = mode) }
-        if (mode == ArchiveBrowseMode.FULL_MULTIVERSE && _uiState.value.wikiDirectoryCharacters.isEmpty()) {
-            loadWikiDirectory(reset = true)
-        } else if (mode == ArchiveBrowseMode.OFFICIAL_COSTUMES && !officialSuitsVaultHydrated) {
+        if (mode == ArchiveBrowseMode.OFFICIAL_COSTUMES && !officialSuitsVaultHydrated) {
             hydrateTopOfficialSuitPhotos()
         }
     }
@@ -440,7 +569,6 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
         if (_uiState.value.selectedLetter == letter && _uiState.value.wikiDirectoryCharacters.isNotEmpty()) return
         _uiState.update {
             it.copy(
-                browseMode = ArchiveBrowseMode.FULL_MULTIVERSE,
                 selectedLetter = letter,
                 wikiDirectoryCharacters = emptyList(),
                 wikiContinueToken = null
@@ -701,16 +829,12 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
 
         rollJob?.cancel()
         rollJob = viewModelScope.launch {
-            val scopeCategory = _uiState.value.wikiScope.categoryTitle
-            val wikiRandomDeferred = if (fromFull20k) {
-                async { repository.fetchRandomFrom20kDatabase(scopeCategory) }
-            } else {
-                null
+            val livePickDeferred = async {
+                repository.fetchRandomFrom20kDatabase("Category:Characters").getOrNull()
             }
 
-            val previewPool = (_uiState.value.wikiDirectoryCharacters + localPool).ifEmpty { localPool }
             repeat(7) { step ->
-                val previewHero = previewPool.random()
+                val previewHero = localPool.random()
                 val previewSuit = previewHero.costumes.random()
                 _uiState.update {
                     it.copy(
@@ -718,20 +842,17 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                             character = previewHero,
                             costume = previewSuit,
                             isRolling = true,
-                            fromFull20kPool = fromFull20k
+                            fromFull20kPool = true
                         )
                     )
                 }
-                delay(65L + step * 20L)
+                delay(70L + step * 20L)
             }
 
-            val finalHero = if (wikiRandomDeferred != null) {
-                wikiRandomDeferred.await().getOrNull() ?: localPool.random()
-            } else {
-                val currentId = _uiState.value.randomSpotlight?.character?.id
-                localPool.filter { it.id != currentId }.ifEmpty { localPool }.random()
-            }
-
+            val currentId = _uiState.value.randomSpotlight?.character?.id
+            val liveHero = livePickDeferred.await()
+            val finalHero = liveHero
+                ?: localPool.filter { it.id != currentId }.ifEmpty { localPool }.random()
             val finalSuit = finalHero.costumes.random()
             _uiState.update {
                 it.copy(
@@ -739,7 +860,7 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
                         character = finalHero,
                         costume = finalSuit,
                         isRolling = false,
-                        fromFull20kPool = fromFull20k
+                        fromFull20kPool = liveHero != null
                     )
                 )
             }
@@ -749,21 +870,15 @@ class MarvelCodexViewModel(application: Application) : AndroidViewModel(applicat
     fun jumpToRandomCharacterDirectly() {
         val localPool = _uiState.value.allCharacters
         if (localPool.isEmpty()) return
-        val scopeCategory = _uiState.value.wikiScope.categoryTitle
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isHydratingDossier = true) }
-            val picked = repository.fetchRandomFrom20kDatabase(scopeCategory).getOrNull()
-                ?: localPool.filter { it.id != _uiState.value.selectedCharacter?.id }.ifEmpty { localPool }.random()
-
-            _uiState.update {
-                it.copy(
-                    selectedCharacter = picked,
-                    selectedCostumeId = picked.costumes.random().id,
-                    isHydratingDossier = false,
-                    randomSpotlight = null
-                )
-            }
+        rollJob?.cancel()
+        rollJob = viewModelScope.launch {
+            val liveHero = repository.fetchRandomFrom20kDatabase("Category:Characters").getOrNull()
+            val picked = liveHero
+                ?: localPool.filter { it.id != _uiState.value.selectedCharacter?.id }
+                    .ifEmpty { localPool }
+                    .random()
+            openCharacter(picked, picked.costumes.random().id)
         }
     }
 

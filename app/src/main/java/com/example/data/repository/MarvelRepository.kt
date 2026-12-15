@@ -29,15 +29,35 @@ data class WikiDirectoryBatch(
     val nextContinueToken: String?
 )
 
+data class OfficialRosterCursor(
+    val categoryIndex: Int = 0,
+    val continueToken: String? = null
+)
+
+data class OfficialRosterBatch(
+    val characters: List<MarvelCharacter>,
+    val nextCursor: OfficialRosterCursor?
+)
+
 data class MarvelArchiveCounts(
     val earth616Count: Int,
     val allMultiverseCount: Int
+)
+
+private data class OfficialCategorySource(
+    val categoryTitle: String,
+    val teamHint: MarvelTeam,
+    val alignmentHint: CharacterAlignment? = null
 )
 
 class MarvelRepository(
     private val apiService: SuperheroApiService = SuperheroApiService.create(),
     private val wikiApiService: MarvelWikiApiService = MarvelWikiApiService.create()
 ) {
+    companion object {
+        const val FULL_MARVEL_ARCHIVE_FALLBACK_COUNT = 107_000
+    }
+
     private val curatedRoster: List<MarvelCharacter> =
         OfficialMarvelCostumesExpansion.enrichCuratedRoster(
             CuratedMarvelCatalogPart1.characters + CuratedMarvelCatalogPart2.characters
@@ -45,6 +65,33 @@ class MarvelRepository(
 
     private val enrichedWikiCache = ConcurrentHashMap<String, MarvelCharacter>()
     private val completeCostumesCache = ConcurrentHashMap<String, MarvelCharacter>()
+
+    /**
+     * Ordered list of official Marvel Database team & faction categories first (so iconic
+     * Avengers, X-Men, Fantastic Four, Guardians, Villains, and Mutants appear first),
+     * followed by the complete `Category:Characters` archive covering all 107,000+ Marvel characters.
+     */
+    private val officialArchiveCategories = listOf(
+        OfficialCategorySource("Category:Avengers (Earth-616)/Members", MarvelTeam.AVENGERS, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:X-Men (Earth-616)/Members", MarvelTeam.X_MEN, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Fantastic Four (Earth-616)/Members", MarvelTeam.AVENGERS, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Guardians of the Galaxy (Earth-616)/Members", MarvelTeam.COSMIC, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Defenders (Earth-616)/Members", MarvelTeam.DEFENDERS, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Sinister Six (Earth-616)/Members", MarvelTeam.VILLAINS, CharacterAlignment.VILLAIN),
+        OfficialCategorySource("Category:Thunderbolts (Earth-616)/Members", MarvelTeam.AVENGERS, CharacterAlignment.ANTI_HERO),
+        OfficialCategorySource("Category:X-Force (Earth-616)/Members", MarvelTeam.X_MEN, CharacterAlignment.ANTI_HERO),
+        OfficialCategorySource("Category:New Mutants (Earth-616)/Members", MarvelTeam.X_MEN, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Masters of Evil (Earth-616)/Members", MarvelTeam.VILLAINS, CharacterAlignment.VILLAIN),
+        OfficialCategorySource("Category:Brotherhood of Evil Mutants (Earth-616)/Members", MarvelTeam.VILLAINS, CharacterAlignment.VILLAIN),
+        OfficialCategorySource("Category:S.H.I.E.L.D. (Earth-616)/Members", MarvelTeam.AVENGERS, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Hydra (Earth-616)/Members", MarvelTeam.VILLAINS, CharacterAlignment.VILLAIN),
+        OfficialCategorySource("Category:Asgardians", MarvelTeam.COSMIC, null),
+        OfficialCategorySource("Category:Mutants", MarvelTeam.X_MEN, null),
+        OfficialCategorySource("Category:Heroes", MarvelTeam.AVENGERS, CharacterAlignment.HERO),
+        OfficialCategorySource("Category:Villains", MarvelTeam.VILLAINS, CharacterAlignment.VILLAIN),
+        OfficialCategorySource("Category:Earth-616/Characters", MarvelTeam.AVENGERS, null),
+        OfficialCategorySource("Category:Characters", MarvelTeam.ALL, null)
+    )
 
     private val randomPrefixes = listOf(
         "A", "Al", "An", "Ar", "B", "Ba", "Be", "Bl", "Br", "C", "Ca", "Ch", "Cl", "Co", "Cr",
@@ -78,17 +125,120 @@ class MarvelRepository(
         }
     }
 
+    /**
+     * Fetches the next batch of Marvel characters progressing across iconic official team &
+     * faction categories first (with portrait verification) and then continuing seamlessly
+     * through the full 107,000+ `Category:Characters` Marvel Database archive with no cap.
+     */
+    suspend fun fetchNextOfficialRosterBatch(
+        startCursor: OfficialRosterCursor,
+        existingNamesLower: Set<String>,
+        existingIds: Set<String>,
+        targetBatchSize: Int = 60
+    ): Result<OfficialRosterBatch> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (startCursor.categoryIndex >= officialArchiveCategories.size) {
+                return@runCatching OfficialRosterBatch(emptyList(), null)
+            }
+
+            val collected = mutableListOf<MarvelCharacter>()
+            val seenNames = existingNamesLower.toMutableSet()
+            val seenIds = existingIds.toMutableSet()
+
+            var catIdx = startCursor.categoryIndex
+            var token = startCursor.continueToken
+            var requestsMade = 0
+
+            while (catIdx < officialArchiveCategories.size && collected.size < targetBatchSize && requestsMade < 6) {
+                val source = officialArchiveCategories[catIdx]
+                val isFullOpenArchive = source.categoryTitle == "Category:Characters"
+                requestsMade++
+
+                val response = runCatching {
+                    wikiApiService.getCategoryCharacters(
+                        categoryTitle = source.categoryTitle,
+                        limit = 50,
+                        startPrefix = null,
+                        continueToken = token
+                    )
+                }.getOrNull()
+
+                if (response == null) {
+                    catIdx++
+                    token = null
+                    continue
+                }
+
+                val pages = response.query?.pages.orEmpty()
+                for (page in pages) {
+                    if (collected.size >= targetBatchSize) break
+                    val rawTitle = page.title.orEmpty()
+                    if (!isFullOpenArchive) {
+                        // Keep initial iconic team waves high-signal with real comic portraits
+                        if (rawTitle.contains("TRN", ignoreCase = true)) continue
+                        if (page.thumbnail?.source.isNullOrBlank()) continue
+                    }
+
+                    val parsed = MarvelWikiParser.toPreviewCharacter(page) ?: continue
+                    val nameKey = parsed.name.lowercase().trim()
+                    if (nameKey.length < 2 || parsed.id in seenIds) continue
+                    // Deduplicate by name in curated team waves, by unique page ID in full 107k+ archive
+                    if (!isFullOpenArchive && nameKey in seenNames) continue
+
+                    val mergedTeams = if (source.teamHint == MarvelTeam.ALL) {
+                        parsed.teams
+                    } else {
+                        (listOf(source.teamHint) + parsed.teams).distinct()
+                    }
+                    val mergedAlignment = source.alignmentHint ?: parsed.alignment
+                    val polished = parsed.copy(
+                        teams = mergedTeams,
+                        alignment = mergedAlignment,
+                        title = if (source.teamHint == MarvelTeam.ALL) {
+                            parsed.universe
+                        } else {
+                            "${parsed.universe} • ${source.teamHint.label}"
+                        }
+                    )
+
+                    seenNames.add(nameKey)
+                    seenIds.add(polished.id)
+                    collected.add(polished)
+                }
+
+                val nextToken = response.continueData?.gcmcontinue
+                if (nextToken != null) {
+                    token = nextToken
+                } else {
+                    catIdx++
+                    token = null
+                }
+            }
+
+            val nextCursor = if (catIdx < officialArchiveCategories.size) {
+                OfficialRosterCursor(categoryIndex = catIdx, continueToken = token)
+            } else {
+                null
+            }
+
+            OfficialRosterBatch(
+                characters = collected,
+                nextCursor = nextCursor
+            )
+        }
+    }
+
     suspend fun fetchLiveDatabaseCounts(): Result<MarvelArchiveCounts> = withContext(Dispatchers.IO) {
         runCatching {
             val response = wikiApiService.getCategoryInfo()
             val pages = response.query?.pages.orEmpty()
             val earth616 = pages.firstOrNull { it.title?.contains("Earth-616", ignoreCase = true) == true }
-                ?.categoryinfo?.pages ?: 30_000
+                ?.categoryinfo?.pages ?: 38_000
             val allMultiverse = pages.firstOrNull { it.title?.equals("Category:Characters", ignoreCase = true) == true }
-                ?.categoryinfo?.pages ?: 100_000
+                ?.categoryinfo?.pages ?: FULL_MARVEL_ARCHIVE_FALLBACK_COUNT
             MarvelArchiveCounts(
-                earth616Count = earth616.coerceAtLeast(30_000),
-                allMultiverseCount = allMultiverse.coerceAtLeast(100_000)
+                earth616Count = earth616.coerceAtLeast(38_000),
+                allMultiverseCount = allMultiverse.coerceAtLeast(FULL_MARVEL_ARCHIVE_FALLBACK_COUNT)
             )
         }
     }
@@ -506,13 +656,15 @@ class MarvelRepository(
         }
     }
 
-    suspend fun fetchRandomFrom20kDatabase(categoryTitle: String): Result<MarvelCharacter> =
+    suspend fun fetchRandomFrom20kDatabase(
+        categoryTitle: String = "Category:Characters"
+    ): Result<MarvelCharacter> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val prefix = randomPrefixes.random()
                 val response = wikiApiService.getCategoryCharacters(
                     categoryTitle = categoryTitle,
-                    limit = 32,
+                    limit = 50,
                     startPrefix = prefix,
                     continueToken = null
                 )
@@ -520,11 +672,8 @@ class MarvelRepository(
                     .mapNotNull { MarvelWikiParser.toPreviewCharacter(it) }
 
                 val withImages = candidates.filter { it.imageUrl.isNotBlank() }
-                val picked = (withImages.ifEmpty { candidates }).randomOrNull()
+                (withImages.ifEmpty { candidates }).randomOrNull()
                     ?: error("No Marvel character returned from random slice")
-
-                // Enrich immediately with full wiki Power Grid, biography & complete costume gallery
-                fetchFullWikiCharacterDossier(picked).getOrDefault(picked)
             }
         }
 

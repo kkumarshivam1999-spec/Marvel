@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import com.example.data.model.MarvelCharacter
 import com.example.data.model.MarvelTeam
 import com.example.ui.components.CharacterPickerModal
 import com.example.ui.components.MarvelCharacterPortrait
+import com.example.ui.components.MarvelTierListSection
 import com.example.ui.theme.ArcReactorCyan
 import com.example.ui.theme.CollectorGold
 import com.example.ui.theme.HeroBadgeGreen
@@ -74,20 +76,28 @@ import com.example.ui.theme.StatPowerColor
 import com.example.ui.theme.StatSpeedColor
 import com.example.ui.theme.StatStrengthColor
 
+private enum class SquadHubMode { DREAM_TEAM, TIER_LIST }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DreamTeamScreen(
     allCharacters: List<MarvelCharacter>,
     squadMembers: List<MarvelCharacter>,
     squadName: String,
+    tierAssignments: Map<String, String>,
     onUpdateSquadName: (String) -> Unit,
     onAssignSlot: (slotIndex: Int, character: MarvelCharacter) -> Unit,
     onRemoveFromSquad: (String) -> Unit,
     onAutoBuildRandomSquad: () -> Unit,
     onClearSquad: () -> Unit,
+    onAssignToTier: (characterId: String, tier: String) -> Unit,
+    onRemoveFromTier: (characterId: String) -> Unit,
+    onAutoRankTierList: () -> Unit,
+    onClearTierList: () -> Unit,
     onInspectCharacter: (MarvelCharacter) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var hubMode by remember { mutableStateOf(SquadHubMode.DREAM_TEAM) }
     var pickingSlotIndex by remember { mutableStateOf<Int?>(null) }
 
     val totalPower = squadMembers.sumOf { it.baseStats.overallRating }
@@ -137,17 +147,99 @@ fun DreamTeamScreen(
             // Header
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "DREAM TEAM BUILDER",
+                    text = if (hubMode == SquadHubMode.DREAM_TEAM) "DREAM TEAM BUILDER" else "MARVEL TIER LIST",
                     style = MaterialTheme.typography.displaySmall,
                     color = Color.White
                 )
                 Text(
-                    text = "Assemble your 6-hero Marvel squad & unlock team synergies",
+                    text = if (hubMode == SquadHubMode.DREAM_TEAM) {
+                        "Assemble your 6-hero Marvel squad & unlock team synergies"
+                    } else {
+                        "Rank any Marvel hero or villain from S-Tier to D-Tier & share"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
+            // 2-Mode Switcher: 6-HERO SQUAD | TIER LIST (S–D)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = { hubMode = SquadHubMode.DREAM_TEAM },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hubMode == SquadHubMode.DREAM_TEAM) MarvelCrimson else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("squad_mode_dream_team")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = null,
+                            tint = if (hubMode == SquadHubMode.DREAM_TEAM) CollectorGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "6-HERO SQUAD",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hubMode == SquadHubMode.DREAM_TEAM) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { hubMode = SquadHubMode.TIER_LIST },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hubMode == SquadHubMode.TIER_LIST) MarvelCrimson else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("squad_mode_tier_list")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Leaderboard,
+                            contentDescription = null,
+                            tint = if (hubMode == SquadHubMode.TIER_LIST) CollectorGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "TIER LIST (S–D)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hubMode == SquadHubMode.TIER_LIST) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (hubMode == SquadHubMode.TIER_LIST) {
+                MarvelTierListSection(
+                    allCharacters = allCharacters,
+                    tierAssignments = tierAssignments,
+                    onAssignToTier = onAssignToTier,
+                    onRemoveFromTier = onRemoveFromTier,
+                    onAutoRank = onAutoRankTierList,
+                    onClearAll = onClearTierList,
+                    onInspectCharacter = onInspectCharacter
+                )
+            } else {
             // Squad Name + Actions
             OutlinedTextField(
                 value = squadName,
@@ -344,6 +436,7 @@ fun DreamTeamScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

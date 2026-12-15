@@ -67,6 +67,7 @@ import com.example.data.model.MarvelCharacter
 import com.example.data.model.MarvelCostume
 import com.example.ui.components.CharacterPickerModal
 import com.example.ui.components.MarvelCharacterPortrait
+import com.example.ui.components.TournamentBracketSection
 import com.example.ui.theme.ArcReactorCyan
 import com.example.ui.theme.CollectorGold
 import com.example.ui.theme.MarvelCrimson
@@ -75,6 +76,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private enum class VersusArenaMode { DUEL, TOURNAMENT }
+
 @Composable
 fun VersusBattleScreen(
     allCharacters: List<MarvelCharacter>,
@@ -82,14 +85,18 @@ fun VersusBattleScreen(
     costumeA: MarvelCostume,
     fighterB: MarvelCharacter,
     costumeB: MarvelCostume,
+    tournamentsWon: Int,
     onSelectFighterA: (MarvelCharacter) -> Unit,
     onSelectCostumeA: (String) -> Unit,
     onSelectFighterB: (MarvelCharacter) -> Unit,
     onSelectCostumeB: (String) -> Unit,
     onSwapFighters: () -> Unit,
     onRandomMatchup: () -> Unit,
+    onTournamentCompleted: () -> Unit,
+    onInspectCharacter: (MarvelCharacter) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var arenaMode by remember { mutableStateOf(VersusArenaMode.DUEL) }
     var pickingForSlot by remember { mutableStateOf<Int?>(null) }
 
     val statsA = fighterA.baseStats.withModifiers(costumeA.statModifiers)
@@ -147,32 +154,113 @@ fun VersusBattleScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "1v1 VERSUS ARENA",
+                        text = if (arenaMode == VersusArenaMode.DUEL) "1v1 VERSUS ARENA" else "KNOCKOUT TOURNAMENT",
                         style = MaterialTheme.typography.displaySmall,
                         color = Color.White
                     )
                     Text(
-                        text = "Compare any two heroes & equipped costumes",
+                        text = if (arenaMode == VersusArenaMode.DUEL) {
+                            "Compare any two heroes & equipped costumes"
+                        } else {
+                            "8-hero bracket • Pick winners or simulate rounds"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Button(
-                    onClick = onRandomMatchup,
-                    colors = ButtonDefaults.buttonColors(containerColor = MarvelCrimson),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    modifier = Modifier.testTag("versus_random_matchup_button")
-                ) {
-                    Icon(Icons.Filled.Casino, contentDescription = null, tint = CollectorGold, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("RANDOM", style = MaterialTheme.typography.labelLarge)
+                if (arenaMode == VersusArenaMode.DUEL) {
+                    Button(
+                        onClick = onRandomMatchup,
+                        colors = ButtonDefaults.buttonColors(containerColor = MarvelCrimson),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag("versus_random_matchup_button")
+                    ) {
+                        Icon(Icons.Filled.Casino, contentDescription = null, tint = CollectorGold, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("RANDOM", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
 
+            // 2-Mode Switcher: 1v1 DUEL | 8-HERO TOURNAMENT
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = { arenaMode = VersusArenaMode.DUEL },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (arenaMode == VersusArenaMode.DUEL) MarvelCrimson else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("versus_mode_duel")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = if (arenaMode == VersusArenaMode.DUEL) CollectorGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "1v1 DUEL",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (arenaMode == VersusArenaMode.DUEL) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { arenaMode = VersusArenaMode.TOURNAMENT },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (arenaMode == VersusArenaMode.TOURNAMENT) MarvelCrimson else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("versus_mode_tournament")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.EmojiEvents,
+                            contentDescription = null,
+                            tint = if (arenaMode == VersusArenaMode.TOURNAMENT) CollectorGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "8-HERO CUP",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (arenaMode == VersusArenaMode.TOURNAMENT) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (arenaMode == VersusArenaMode.TOURNAMENT) {
+                TournamentBracketSection(
+                    allCharacters = allCharacters,
+                    tournamentsWon = tournamentsWon,
+                    onTournamentCompleted = onTournamentCompleted,
+                    onInspectCharacter = onInspectCharacter
+                )
+            } else {
             // Fighter Cards Row with Center VS / Swap Button
             Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -369,6 +457,7 @@ fun VersusBattleScreen(
                         VersusStatRow(label = label, valueA = valA, valueB = valB)
                     }
                 }
+            }
             }
         }
     }

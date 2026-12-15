@@ -64,14 +64,13 @@ enum class SortOption(val label: String) {
 }
 
 enum class ArchiveBrowseMode(val label: String) {
-    FULL_MULTIVERSE("20K+ Official"),
-    CURATED_ROSTER("Top 400+"),
+    CURATED_ROSTER("Heroes & Villains"),
     OFFICIAL_COSTUMES("200+ Suits")
 }
 
 enum class WikiUniverseScope(val label: String, val categoryTitle: String) {
-    EARTH_616("Official Earth-616 (20K+)", "Category:Earth-616/Characters"),
-    ALL_MULTIVERSE("All Multiverse (100K+)", "Category:Characters")
+    EARTH_616("Earth-616", "Category:Earth-616/Characters"),
+    ALL_MULTIVERSE("Multiverse", "Category:Characters")
 }
 
 @Immutable
